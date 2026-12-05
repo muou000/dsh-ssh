@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "SSH workspaces",
+    "description": "Provides SSH workspace bindings, deployment and remote operation tools, and a right-sidebar terminal bound to the current Session workspace."
+  }
+}
