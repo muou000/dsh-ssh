@@ -1,16 +1,51 @@
-# @muou000/dsh-ssh
+# DSH SSH 工作区
 
-SSH workspace bindings, deployment tools and the current-session right-sidebar terminal for DeepSeek Harness.
+`@muou000/dsh-ssh` 把一个 DSH 工作区绑定到一台 SSH 服务器。你可以为服务器建立独立的运维会话，也可以把已有项目的构建产物部署到远端。右侧的 **SSH 终端** 使用当前对话工作区的绑定。[npm 包](https://www.npmjs.com/package/@muou000/dsh-ssh)
 
-The package manages SSH bindings, host-key trust, key or password credentials, deployment previews, remote operations, service logs and service restarts. The browser integration contributes an SSH provider to `@muou000/dsh-workspace-chooser` and exposes a terminal tab that follows the current Session workspace.
+## 安装
 
-## Release
+1. 在 DSH **插件 → 添加插件** 中安装并启用 `@muou000/dsh-workspace-chooser`。已经启用选择器的用户可直接进行下一步。
+2. 在同一页面安装并启用 `@muou000/dsh-ssh`。打开 **添加工作区**，选择 **新建远程工作区**。如果看不到该选项，请在插件页分别确认两个包的启用状态。[选择器安装说明](https://github.com/muou000/dsh-workspace-chooser#readme)
+
+运行 DSH 的主机需要能调用 OpenSSH 客户端。远程巡检和部署工具面向 Linux，服务器的非交互 SSH 会话需能找到 Python 3.8+ 的 `python3`。服务日志和重启功能使用 SSH 账户的 systemd 用户服务。
+
+## 选择工作方式
+
+| 用途 | 从哪里开始 | 需要填写什么 |
+| --- | --- | --- |
+| 远程运维 | **添加工作区 → 新建远程工作区** | 工作区名称、SSH 连接和远程绝对路径，例如 `/srv/site` |
+| 发布已有项目 | **新建远程工作区 → 管理 SSH 工作区 → 绑定本地项目** | 已在 DSH 登记的本地项目、相对构建目录（如 `dist`）和专用远程发布目录 |
+
+连接可以使用已有 OpenSSH 配置别名，也可以填写主机地址、端口和用户名。直连时支持密钥、SSH agent 或账号密码。首次直连请通过独立渠道核对管理员提供的主机指纹，再选择信任并测试连接。保存密码后，DSH Host 的凭据服务为该绑定保存凭据。
+
+纯远程工作区会在本机建立一个目录作为会话入口。DSH 的普通文件和 shell 工具仍操作主机文件，读取服务器内容请使用 SSH 工具。创建工作区后，可以先让 Agent “查看绑定的服务器和远程目录”，确认目标后再执行部署或重启。
+
+## 在当前会话打开终端
+
+进入已绑定工作区的对话，展开**右侧栏 → 开始 → SSH 终端**。打开后会直接连接该对话绑定的服务器并进入配置的远程目录，无需再次选择主机。只有能读取当前工作区绑定的对话才显示此入口。
+
+**执行**发送命令，**中断**发送 Ctrl+C，**断开**结束远端 shell。终端适合运行命令和查看输出，`vim`、`top` 等全屏程序的显示能力有限。
+
+## Agent 工具与绑定管理
+
+| 工具 | 用途 |
+| --- | --- |
+| `ssh_binding` | 查看当前会话对应的工作区、模式和目标，无需连接服务器 |
+| `ssh_status` | 查看负载、磁盘、发布版本和已配置服务的状态 |
+| `ssh_ops` | 在绑定目录下列出或读取文件，或读取绑定服务的日志 |
+| `ssh_deploy` | 在部署模式下预览本地构建产物，按预览摘要发布 |
+| `ssh_restart_service` | 重启该工作区配置的 systemd 用户服务 |
+
+在 **管理 SSH 工作区** 中可以编辑或解除绑定。解除绑定保留本地目录、会话和远端文件。如果原工作区目录已经消失，管理列表会在可安全清理的记录旁显示 **删除记录**。它清理 SSH 绑定及其对应凭据，DSH 工作区本身仍可从左侧工作区菜单单独管理。
+
+## 开发与发布
+
+兼容 DSH `>=0.2.2-rc.5 <0.3.0`。使用 Node.js 22+ 在仓库根目录运行：
 
 ```sh
-npm ci
+npm install
 npm run build:client
 npm run check
-npm publish --access public
 ```
 
-Publishing uses the repository `NPM_TOKEN` secret and a matching `v*` tag.
+维护者提交新版本和生成的 `client.js` 后，推送与包版本匹配的 `v<版本号>` 标签即可触发 npm 公开发布。工作流从仓库 Secret `NPM_TOKEN` 读取发布凭据。[发布工作流](.github/workflows/publish.yml) · [MIT 许可证](LICENSE)
