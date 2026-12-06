@@ -805,7 +805,7 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
       d ? h(Form, { state, model, t, renderFactorySlot }) : h(Board, { state, model, t })))
   }
   return {
-    inject: ['slots', 'locale', 'uiWorkspace', 'workspaces', 'sessions', 'remoteAccess'],
+    inject: ['slots', 'locale', 'uiWorkspace', 'workspaces', 'sessions', 'remoteAccess', 'workspaceChooser', 'sidebarRightTabs'],
     createModel,
     createTerminalModel,
     apply(ctx, options = {}) {
