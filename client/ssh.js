@@ -1,4 +1,4 @@
-// The bundle embeds this self-contained factory beside the WSL client factory.
+// The browser bundle embeds this self-contained factory.
 export function createSshClient(require) {
   const React = require('react')
   const h = React.createElement
@@ -9,7 +9,7 @@ export function createSshClient(require) {
   const terminalBase = 'api/dsh-ssh/terminal/'
 
   const zh = {
-    title: 'SSH 工作区', intro: '管理本地项目的部署目标，或为服务器创建独立的运维会话。',
+    title: 'SSH 工作区', intro: '管理本地项目的部署目标，或为服务器创建独立的运维会话。', chooserTitle: 'SSH 远程工作区', chooserDescription: '连接 SSH 服务器，为远程目录创建工作区。', backToCreate: '返回新建',
     terminalTitle: 'SSH 终端', terminalIntro: '直接连接已保存的服务器绑定，在 DSH 侧栏输入并执行命令。', terminalRefresh: '刷新工作区', terminalConnect: '连接', terminalConnecting: '正在连接…', terminalDisconnect: '断开', terminalClear: '清屏', terminalInterrupt: '中断', terminalSend: '执行', terminalChoose: '请选择 SSH 工作区', terminalEmpty: '还没有可用的 SSH 绑定，请先在「SSH 工作区」中配置服务器。', terminalOffline: '工作区列表加载失败，请刷新后重试。', terminalExited: 'SSH 会话已退出。', terminalFailed: 'SSH 会话连接失败。', terminalError: '终端操作失败', terminalHint: '命令会在所选服务器上运行。密码输入请使用 SSH 工作区的凭据设置。', terminalReady: 'SSH 终端进程已启动', terminalPlaceholder: '输入命令，例如 uname -a',
     refresh: '刷新', refreshing: '正在刷新…', retry: '重试', back: '返回工作区列表', cancel: '取消',
     local: '绑定本地项目', remote: '新建远程工作区', edit: '编辑绑定', unbind: '解除绑定',
@@ -51,7 +51,7 @@ export function createSshClient(require) {
     sync: 'DSH 工作区列表尚未同步。请刷新后重新打开。', recordError: '绑定记录无法读取',
   }
   const en = {
-    title: 'SSH workspaces', intro: 'Manage deployment targets for local projects and open dedicated server operations sessions.',
+    title: 'SSH workspaces', intro: 'Manage deployment targets for local projects and open dedicated server operations sessions.', chooserTitle: 'SSH remote workspace', chooserDescription: 'Connect to an SSH server and create a workspace for a remote directory.', backToCreate: 'Back to workspace creation',
     terminalTitle: 'SSH terminal', terminalIntro: 'Connect to a saved server binding and run commands directly in the DSH sidebar.', terminalRefresh: 'Refresh workspaces', terminalConnect: 'Connect', terminalConnecting: 'Connecting…', terminalDisconnect: 'Disconnect', terminalClear: 'Clear', terminalInterrupt: 'Interrupt', terminalSend: 'Run', terminalChoose: 'Choose an SSH workspace', terminalEmpty: 'No SSH bindings are available. Configure a server in SSH workspaces first.', terminalOffline: 'Could not load workspaces. Refresh and try again.', terminalExited: 'The SSH session has exited.', terminalFailed: 'The SSH session failed.', terminalError: 'Terminal operation failed', terminalHint: 'Commands run on the selected server. Configure password authentication in SSH workspaces.', terminalReady: 'SSH terminal process started', terminalPlaceholder: 'Enter a command, such as uname -a',
     refresh: 'Refresh', refreshing: 'Refreshing…', retry: 'Retry', back: 'Back to workspaces', cancel: 'Cancel',
     local: 'Bind a local project', remote: 'New remote workspace', edit: 'Edit binding', unbind: 'Unbind',
@@ -101,7 +101,8 @@ export function createSshClient(require) {
   }
   async function request(action, body, signal) {
     if (body?.password !== undefined && globalThis.isSecureContext === false) throw problem('securePassword')
-    const options = { method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(65000)]) }
+    const timeout = AbortSignal.timeout(65000)
+    const options = { method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store', signal: signal ? AbortSignal.any([signal, timeout]) : timeout }
     if (body?.password !== undefined) options.redirect = 'error'
     if (body !== undefined) {
       options.headers = { 'content-type': 'application/json' }
@@ -419,6 +420,7 @@ export function createSshClient(require) {
   }
 
   const css = `
+.dsr-inline{min-width:0;container-type:inline-size}.dsr-inline-actions{margin-bottom:12px}
 .dsr-page{height:100%;min-height:0;box-sizing:border-box;padding:28px clamp(24px,4vw,48px) 48px;overflow:auto;color:var(--dsw-alias-label-primary);font:inherit;container-type:inline-size}
 html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top-clearance,0px))}
 .dsr-content{max-width:880px;margin:0 auto}.dsr-top,.dsr-actions,.dsr-row,.dsr-choices,.dsr-buttons{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.dsr-top,.dsr-row{justify-content:space-between;gap:14px}.dsr-top{margin:0 0 24px}.dsr-heading{margin:0;font:inherit;font-size:24px;font-weight:600;line-height:1.35;letter-spacing:-.02em}.dsr-sub,.dsr-hint,.dsr-empty,.dsr-path{color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}.dsr-sub,.dsr-empty{font-size:14px;line-height:1.65;margin:5px 0 0}.dsr-hint,.dsr-path{font-size:12px;line-height:1.6}.dsr-path{display:block}.dsr-choices{gap:10px;margin:12px 0 30px}.dsr-section{font-size:15px;font-weight:600;margin:20px 0 12px}.dsr-row{border-top:1px solid var(--dsw-alias-border-l3);padding:14px 0}.dsr-id{min-width:0;flex:1 1 240px}.dsr-name{overflow-wrap:anywhere;font-size:14px;font-weight:550}.dsr-actions{gap:6px}.dsr-identity{font-family:ui-monospace,monospace;overflow-wrap:anywhere}.dsr-type{font-size:12px;font-weight:400;color:var(--dsw-alias-label-tertiary);margin-left:8px}
@@ -456,7 +458,7 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
       h('div', { className: 'dsr-actions' }, button(t('trust'), () => model.confirm(), { disabled: busy, className: 'dsr-primary' }),
         button(t('reject'), () => model.reject(), { disabled: busy })))
   }
-  function Form({ state, model, t, renderFactorySlot, externalBusy = false, onCancel }) {
+  function Form({ state, model, t, renderFactorySlot, externalBusy = false, onCancel, autoFocus = true, showCancel = true }) {
     const d = state.form, busy = !!state.busy || externalBusy
     const [picking, setPicking] = React.useState(false)
     const pickerRef = React.useRef(null)
@@ -475,7 +477,7 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
     }
     return h('form', { noValidate: true, className: 'dsr-form', onSubmit: e => { e.preventDefault(); if (!e.nativeEvent?.isComposing) void model.submit('save') } },
       h('div', { className: 'dsr-rows' },
-        d.kind === 'remote' && field('name', 'name', { hint: 'nameHint', placeholder: 'site-ops', wide: true, autoFocus: true }),
+        d.kind === 'remote' && field('name', 'name', { hint: 'nameHint', placeholder: 'site-ops', wide: true, autoFocus }),
         d.kind === 'local' && h('div', { className: 'dsr-wide' },
           choice('id', 'workspace', [['', t('choose')], ...state.rows.filter(row => !row.binding && !row.error).map(row => [row.id, workspaceName(row)])], true),
           typeof renderFactorySlot === 'function' && button(t('pick'), () => setPicking(true), { ref: pickerRef, disabled: busy, 'aria-haspopup': 'dialog' }),
@@ -501,7 +503,7 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
       h(Trust, { pending: state.pending, busy, model, t }), h(Feedback, { state, model, t }),
       h('div', { className: 'dsr-buttons' }, h('button', { className: 'dsr-btn dsr-primary', type: 'submit', disabled: busy || !!state.pending },
         t(state.busy === 'save' ? 'saving' : state.busy === 'trust' ? 'busyTrust' : d.kind === 'remote' ? 'create' : 'save')),
-      button(t(state.busy === 'test' ? 'testing' : 'test'), () => model.submit('test'), { disabled: busy || !!state.pending }), button(t('cancel'), () => (onCancel || model.back)(), { disabled: busy })))
+      button(t(state.busy === 'test' ? 'testing' : 'test'), () => model.submit('test'), { disabled: busy || !!state.pending }), showCancel && button(t('cancel'), () => (onCancel || model.back)(), { disabled: busy })))
   }
   function targetLabel(binding) {
     const { host, remoteRoot, connection } = binding
@@ -510,9 +512,9 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
     const port = connection?.port && connection.port !== 22 ? `:${connection.port}` : ''
     return `${user}${name}${port} · ${remoteRoot}`
   }
-  function Board({ state, model, t, onBegin }) {
+  function Board({ state, model, t, onBegin, externalBusy = false }) {
     const rows = state.rows.filter(w => w.binding || w.error)
-    const disabled = !!state.busy || !state.loaded
+    const disabled = !!state.busy || !state.loaded || externalBusy
     return h(React.Fragment, null, h(Feedback, { state, model, t }),
       h('div', { className: 'dsr-choices' }, button(t('local'), () => (onBegin ? onBegin('local') : model.begin('local')), { className: 'dsr-primary', disabled: disabled || !state.loaded }),
         button(t('remote'), () => (onBegin ? onBegin('remote') : model.begin('remote')), { disabled: disabled || !state.loaded })),
@@ -692,10 +694,10 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
       if (loading) return
       loading = true
       try {
-        const cwd = ctx.sessions?.list?.getSnapshot?.().byId?.[sessionId]?.cwd
-        const workspace = typeof cwd === 'string'
-          ? ctx.workspaces?.list?.getSnapshot?.().items?.find(row => row.path === cwd)
-          : undefined
+        const cwd = ctx.sessions.list.getSnapshot().items.find(row => row.sessionId === sessionId)?.cwd
+        const workspaces = ctx.workspaces.list.getSnapshot().items
+        const workspace = workspaces.find(row => row.sessionIds?.includes(sessionId))
+          ?? (typeof cwd === 'string' ? workspaces.find(row => row.path === cwd) : undefined)
         if (!workspace) { publish(null); return }
         const catalog = await request('workspaces')
         const row = catalog.workspaces?.find(item => item.id === workspace.workspaceId || item.directory === workspace.path)
@@ -768,30 +770,46 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
       state.notice && h('p', { className: 'dsr-terminal-error', role: 'alert' }, h('strong', null, t(state.notice.key)), state.notice.detail && ` · ${state.notice.detail}`)))
   }
 
-  function SshChooser({ t, onPicked, onBack, onCancel, busy: externalBusy = false }) {
-    const model = React.useMemo(() => createModel(request, undefined, onPicked), [onPicked])
+  function SshChooser({ t, onPicked, onBack, onCancel, openWorkspace, busy: externalBusy = false, inline = false }) {
+    const picked = React.useRef(onPicked)
+    picked.current = onPicked
+    const model = React.useMemo(() => createModel(request, openWorkspace, path => picked.current?.(path)), [openWorkspace])
     const state = React.useSyncExternalStore(model.subscribe, model.snapshot)
     const [view, setView] = React.useState('create')
     React.useEffect(() => { void model.load(); return model.stop }, [model])
     React.useEffect(() => {
       if (view === 'create' && state.loaded && !state.form && !state.result && !externalBusy) model.begin('remote')
     }, [model, state.loaded, state.form, state.result, externalBusy, view])
-    if (view === 'manage') return h('main', { className: 'dsr-page', 'aria-label': t('manage') }, h('style', null, css), h('div', { className: 'dsr-content' },
-      h('header', { className: 'dsr-top' }, h('div', null, h('h1', { className: 'dsr-heading' }, t('manage')), h('p', { className: 'dsr-sub' }, t('intro'))),
-        button(t('back'), () => setView('create'), { disabled: !!state.busy || externalBusy })),
-      h(Board, { state, model, t, onBegin: (kind, row) => { setView('create'); model.begin(kind, row) } })
-    ))
-    if (!state.form) return h('main', { className: 'dsr-page', 'aria-label': t('remote') }, h('style', null, css), h('div', { className: 'dsr-content' },
-      h('header', { className: 'dsr-top' }, h('div', null, h('h1', { className: 'dsr-heading' }, t('remote')), h('p', { className: 'dsr-sub' }, t('remoteIntro')))),
+    const disabled = !!state.busy || externalBusy
+    const managing = view === 'manage'
+    const manage = () => { model.back(); setView('manage') }
+    const create = () => { model.back(); setView('create') }
+    const refresh = button(t(state.busy === 'refresh' ? 'refreshing' : 'refresh'), () => model.load(), { disabled })
+    const switchView = managing ? button(t('backToCreate'), create, { disabled }) : button(t('manage'), manage, { disabled })
+    const screen = (title, intro, ...content) => inline
+      ? h('div', { className: 'dsr-inline' }, h('style', null, css),
+        h('div', { className: 'dsr-actions dsr-inline-actions' }, switchView, managing && refresh),
+        !managing && state.form && state.form.kind !== 'remote' && h('h3', { className: 'dsr-section' }, t(title)),
+        ...content)
+      : h('main', { className: 'dsr-page', 'aria-label': t(title) }, h('style', null, css), h('div', { className: 'dsr-content' },
+        h('header', { className: 'dsr-top' }, h('div', null, h('h1', { className: 'dsr-heading' }, t(title)), h('p', { className: 'dsr-sub' }, t(intro))),
+          managing && h('div', { className: 'dsr-actions' }, switchView, refresh)),
+        ...content))
+    if (managing) return screen('manage', 'intro',
+      h(Board, { state, model, t, externalBusy, onBegin: (kind, row) => { model.begin(kind, row); setView('create') } }))
+    const navigation = !inline && h('div', { className: 'dsr-buttons' },
+      switchView,
+      button(t('back'), onBack, { disabled }),
+      !state.form && button(t('cancel'), onCancel, { disabled }))
+    if (!state.form) return screen('remote', 'remoteIntro',
       !state.loaded && !state.notice && h('p', { className: 'dsr-hint', role: 'status' }, t('refreshing')),
       state.notice && h(Feedback, { state, model, t }),
-      h('div', { className: 'dsr-buttons' }, button(t('retry'), () => model.load(), { disabled: !!state.busy || externalBusy }), button(t('manage'), () => setView('manage'), { disabled: !!state.busy || externalBusy }), button(t('back'), onBack, { disabled: !!state.busy || externalBusy }), button(t('cancel'), onCancel, { disabled: !!state.busy || externalBusy }))
-    ))
-    return h('main', { className: 'dsr-page', 'aria-label': t('remote') }, h('style', null, css), h('div', { className: 'dsr-content' },
-      h('header', { className: 'dsr-top' }, h('div', null, h('h1', { className: 'dsr-heading' }, t('remote')), h('p', { className: 'dsr-sub' }, t('remoteIntro')))),
-      h(Form, { state, model, t, externalBusy, onCancel }),
-      h('div', { className: 'dsr-buttons' }, button(t('manage'), () => setView('manage'), { disabled: !!state.busy || externalBusy }), button(t('back'), onBack, { disabled: !!state.busy || externalBusy }))
-    ))
+      !state.loaded && state.notice && button(t('retry'), () => model.load(), { disabled }),
+      navigation)
+    const kind = state.form.kind
+    return screen(kind, `${kind}Intro`,
+      h(Form, { state, model, t, externalBusy, autoFocus: !inline, showCancel: !inline, onCancel: kind === 'remote' ? onCancel : manage }),
+      navigation)
   }
   function Page({ t, openWorkspace, renderFactorySlot }) {
     const model = React.useMemo(() => createModel(request, openWorkspace), [openWorkspace])
@@ -817,34 +835,35 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
       if (chooser?.register) {
         ctx.effect(() => chooser.register({
           id: 'ssh',
-          label: () => t('remote'),
+          label: () => t('chooserTitle'),
+          description: () => t('chooserDescription'),
           order: 30,
-          render: props => h(SshChooser, { ...props, t }),
+          render: props => h(SshChooser, { ...props, t, openWorkspace }),
+          renderInline: props => h(SshChooser, { ...props, t, openWorkspace, inline: true }),
         }), 'dsh-ssh: SSH chooser provider')
       }
 
       if (ctx.sidebarRightTabs?.register && ctx.slots?.inject) {
-        ctx.effect(() => {
-          const typeStop = ctx.sidebarRightTabs.register({
+        ctx.effect(function* () {
+          // The sidebar registry owns its effect, so record its disposer before
+          // installing either slot, which can fail synchronously.
+          yield ctx.sidebarRightTabs.register({
             id: terminalPanel,
             kind: 'dsh-ssh-terminal',
             multiple: true,
             priority: 'extension',
             keepMounted: true,
             title: () => t('terminalTitle'),
-            guide: [{ order: 21, title: () => t('terminalTitle'), description: () => t('terminalIntro'), icon: Icon }],
+            guide: [{ id: 'open', order: 21, title: () => t('terminalTitle'), description: () => t('terminalIntro'), icon: Icon }],
           })
-          const bodyStop = ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
+          yield ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
             name: 'sidebar.right.pane.tab', key: terminalPanel, locale: namespace,
-            children: { 'sidebar.right.tab.guide.entry': { kind: 'keyed', scope: 'session' } },
-            inject: sessionId => ({ t, workspaceSource: createWorkspaceSource(ctx, sessionId) }),
           }, TerminalPage))
-          return () => { bodyStop?.(); typeStop?.() }
+          yield ctx.slots.inject('sidebar.right.tab.guide.entry', () => ctx.slots.register({
+            name: 'sidebar.right.tab.guide.entry', key: terminalPanel, locale: namespace,
+            inject: sessionId => ({ workspaceSource: createWorkspaceSource(ctx, sessionId) }),
+          }, SshTerminalGuide))
         }, 'dsh-ssh: right sidebar terminal')
-        ctx.effect(() => ctx.slots.inject('sidebar.right.tab.guide.entry', () => ctx.slots.register({
-          name: 'sidebar.right.tab.guide.entry', key: terminalPanel, locale: namespace,
-          inject: sessionId => ({ workspaceSource: createWorkspaceSource(ctx, sessionId) }),
-        }, SshTerminalGuide)), 'dsh-ssh: right sidebar SSH guide')
       }
 
     },

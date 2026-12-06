@@ -5,7 +5,7 @@
 ## 安装
 
 1. 在 DSH **插件 → 添加插件** 中安装并启用 `@muou000/dsh-workspace-chooser`。已经启用选择器的用户可直接进行下一步。
-2. 在同一页面安装并启用 `@muou000/dsh-ssh`。打开 **添加工作区**，选择 **新建远程工作区**。如果看不到该选项，请在插件页分别确认两个包的启用状态。[选择器安装说明](https://github.com/muou000/dsh-workspace-chooser#readme)
+2. 在同一页面安装并启用 `@muou000/dsh-ssh`。打开 **添加工作区**，在 **新建远程工作区** 区域填写 SSH 配置。如果看不到该区域，请在插件页分别确认两个包的启用状态。[选择器安装说明](https://github.com/muou000/dsh-workspace-chooser#readme)
 
 运行 DSH 的主机需要能调用 OpenSSH 客户端。远程巡检和部署工具面向 Linux，服务器的非交互 SSH 会话需能找到 Python 3.8+ 的 `python3`。服务日志和重启功能使用 SSH 账户的 systemd 用户服务。
 

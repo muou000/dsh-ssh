@@ -1,6 +1,6 @@
 {
   "name": "@muou000/dsh-ssh",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "SSH workspace bindings, deployment tools and a right-sidebar terminal for DeepSeek Harness.",
   "type": "module",
   "license": "MIT",
