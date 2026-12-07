@@ -13,13 +13,27 @@ function setup(services = {}) {
   const disposers = []
   const client = createSshClient(() => ({ createElement: (type, props) => ({ type, props }) }))
   let failSlot
+  let setupSidebar
   function register(registry, key, value) {
     assert(!registry.has(key), `${key} is already registered`)
     registry.set(key, value)
     return () => registry.delete(key)
   }
+  const sidebarRightTabs = { register: definition => register(types, definition.id, definition) }
   const ctx = {
+    uiWorkspace: {},
+    workspaces: {},
+    sessions: {},
+    remoteAccess: {},
+    sidebarRightTabs,
     ...services,
+    inject(keys, install) {
+      setupSidebar = () => {
+        if (!keys.every(key => ctx[key] !== undefined)) return
+        setupSidebar = undefined
+        install(ctx)
+      }
+    },
     effect(install) {
       const collected = []
       const stop = () => { for (const dispose of collected.splice(0).reverse()) dispose() }
@@ -36,7 +50,6 @@ function setup(services = {}) {
     },
     locale: { register: () => () => {}, bind: () => key => key },
     workspaceChooser: { register: provider => register(providers, provider.id, provider) },
-    sidebarRightTabs: { register: definition => register(types, definition.id, definition) },
     slots: {
       inject(name, install) {
         if (name === failSlot) throw new Error(`Failed to install ${name}`)
@@ -50,8 +63,16 @@ function setup(services = {}) {
   }
   return {
     types, slots, providers,
-    start: (slot = undefined) => { failSlot = slot; client.apply(ctx) },
-    stop: () => { for (const dispose of disposers.splice(0).reverse()) dispose() },
+    start(slot) {
+      failSlot = slot
+      if (client.inject.every(key => ctx[key] !== undefined)) client.apply(ctx)
+      setupSidebar?.()
+    },
+    addSidebar() { ctx.sidebarRightTabs = sidebarRightTabs; setupSidebar?.() },
+    stop() {
+      setupSidebar = undefined
+      for (const dispose of disposers.splice(0).reverse()) dispose()
+    },
   }
 }
 
@@ -70,12 +91,28 @@ test('SSH sidebar registers one type, body and guide across unload and reload', 
   }
 })
 
-test('SSH sidebar rolls back a partially registered type and can be retried', () => {
+test('SSH chooser registers before the sidebar is available and survives its arrival', t => {
+  const runtime = setup({ sidebarRightTabs: undefined })
+  t.after(runtime.stop)
+  runtime.start()
+  const provider = runtime.providers.get('ssh')
+  assert.equal(typeof provider?.renderInline, 'function')
+  assert.equal(runtime.types.size, 0)
+  assert.equal(runtime.slots.size, 0)
+
+  runtime.addSidebar()
+  assert.equal(runtime.providers.get('ssh'), provider)
+  assert.equal(runtime.types.size, 1)
+  assert.deepEqual([...runtime.slots.keys()], [body, guide])
+})
+
+test('SSH sidebar rolls back a partial registration while keeping the chooser available', () => {
   const runtime = setup()
   for (const failingSlot of [body, guide]) {
     assert.throws(() => runtime.start(failingSlot), /Failed to install/)
     assert.equal(runtime.types.size, 0)
     assert.equal(runtime.slots.size, 0)
+    assert.equal(typeof runtime.providers.get('ssh')?.renderInline, 'function')
     runtime.stop()
   }
   runtime.start()
@@ -106,18 +143,54 @@ test('SSH guide loads the binding for the current session workspace', { timeout:
   assert(options.signal instanceof AbortSignal)
 })
 
-test('SSH opts into inline chooser and retains the legacy provider', () => {
+test('SSH chooser forwards dedicated-page options and retains the legacy provider', () => {
   const runtime = setup()
   runtime.start()
   const provider = runtime.providers.get('ssh')
-  const options = { busy: true, onPicked() {}, onCancel() {} }
+  const options = { busy: true, onPicked() {}, onBack() {}, onCancel() {} }
   assert.equal(typeof provider.description(), 'string')
   const legacy = provider.render(options)
   const inline = provider.renderInline(options)
+  const onBusyChange = () => {}
+  const dedicated = provider.renderInline({ ...options, dedicated: true, onBusyChange })
   assert.equal(inline.type, legacy.type)
   assert.deepEqual(inline.props, { ...legacy.props, inline: true })
-  assert.equal(inline.props.onPicked, options.onPicked)
-  assert.equal(inline.props.onCancel, options.onCancel)
-  assert.equal(inline.props.busy, options.busy)
+  assert.equal(dedicated.type, inline.type)
+  assert.deepEqual(dedicated.props, { ...inline.props, dedicated: true, onBusyChange })
+  for (const [key, value] of Object.entries(options)) assert.equal(dedicated.props[key], value)
   runtime.stop()
+})
+
+test('SSH local binding stays in the manager and remote creation picks its registered directory', async () => {
+  const { createModel } = createSshClient(() => ({}))
+  const local = { id: 'local', directory: 'D:/work/site', binding: null }
+  const remote = { id: 'remote', directory: 'D:/ssh/site-ops' }
+  const requests = []
+  const picked = []
+  const model = createModel(async (action, body) => {
+    requests.push([action, body])
+    if (action === 'workspaces') return { workspaces: [local] }
+    if (action === 'probe') return { status: 'trusted' }
+    if (action === 'bind') return { workspace: { ...local, binding: body.binding } }
+    if (action === 'remote') return { workspace: { ...remote, binding: body.binding } }
+    throw new Error(`Unexpected request: ${action}`)
+  }, undefined, path => picked.push(path))
+  await model.load()
+  model.begin('local')
+  model.field('id', local.id)
+  model.field('host', 'server.example')
+  model.field('root', '/srv/site')
+  await model.submit('save')
+  assert.equal(model.snapshot().result.row.id, local.id)
+  assert.deepEqual(picked, [])
+  model.begin('remote')
+  model.field('name', 'site-ops')
+  model.field('host', 'server.example')
+  model.field('root', '/srv/site')
+  await model.submit('save')
+  assert.deepEqual(picked, [remote.directory])
+  assert.deepEqual(requests.map(([action]) => action), ['workspaces', 'probe', 'bind', 'probe', 'remote'])
+  assert.equal(requests[2][1].expected, null)
+  assert.equal(requests[2][1].binding.mode, 'deploy')
+  assert.equal(requests[4][1].binding.mode, 'remote')
 })
