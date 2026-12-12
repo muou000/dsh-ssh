@@ -9,6 +9,7 @@ export function createSshClient(require) {
   const terminalBase = 'api/dsh-ssh/terminal/'
 
   const zh = {
+    bindingChanged: '工作区绑定已更改，当前终端仍连接原服务器。断开并重新连接后生效。', outputTruncated: '已省略较早的输出',
     title: 'SSH 工作区', intro: '管理本地项目的部署目标，或为服务器创建独立的运维会话。', chooserTitle: 'SSH 工作区', chooserDescription: '将本地工作区绑定到 SSH 服务器，或创建远程工作区。', backToCreate: '返回新建',
     backToActions: '返回 SSH 操作', bindLocal: '绑定本地工作区', createRemote: '新建远程工作区', bindLocalIntro: '关联已有的本地工作区和 SSH 服务器，用于部署或运维。',
     remoteChoiceIntro: '为服务器上的目录创建独立的运维工作区。', workspaceSetup: '工作区设置', directorySetup: '目录与服务', manageEmpty: '还没有已绑定的 SSH 工作区。',
@@ -53,6 +54,7 @@ export function createSshClient(require) {
     sync: 'DSH 工作区列表尚未同步。请刷新后重新打开。', recordError: '绑定记录无法读取',
   }
   const en = {
+    bindingChanged: 'The binding changed. This terminal is still connected to the original server. Disconnect and reconnect to use the new binding.', outputTruncated: 'Earlier output omitted',
     title: 'SSH workspaces', intro: 'Manage deployment targets for local projects and open dedicated server operations sessions.', chooserTitle: 'SSH workspace', chooserDescription: 'Bind a local workspace to an SSH server or create a remote workspace.', backToCreate: 'Back to workspace creation',
     backToActions: 'Back to SSH actions', bindLocal: 'Bind local workspace', createRemote: 'Create remote workspace', bindLocalIntro: 'Connect an existing local workspace to a server for deployment or remote operations.',
     remoteChoiceIntro: 'Create a dedicated workspace for a directory on the server.', workspaceSetup: 'Workspace settings', directorySetup: 'Directories and service', manageEmpty: 'No SSH workspaces are bound yet.',
@@ -603,12 +605,13 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
       .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
   }
 
-  function createTerminalModel(workspaceCall = request, terminalCall = terminalRequest, fixedWorkspaceId = '', onSession) {
-    let state = { rows: [], loaded: false, busy: '', workspaceId: fixedWorkspaceId, input: '', session: null, output: '', cursor: 0, notice: null }
+  function createTerminalModel(workspaceCall = request, terminalCall = terminalRequest, fixedWorkspaceId = '', t = key => en[key]) {
+    const historyLimit = 256 * 1024
+    const marker = `\n[${t('outputTruncated')}]\n`
+    let state = { rows: [], loaded: false, busy: '', workspaceId: '', input: '', session: null, connected: null, output: '', cursor: 0, notice: null }
     let active
     let pollTimer
     let pollController
-    let polling = false
     const listeners = new Set()
     function set(patch) {
       state = { ...state, ...patch }
@@ -620,21 +623,27 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
       pollController?.abort()
       pollController = undefined
     }
-    function append(reply) {
+    function append(reply, connected = state.connected) {
       if (!reply || typeof reply !== 'object' || !Number.isSafeInteger(reply.cursor) || reply.cursor < 0 ||
         !['running', 'exited', 'failed'].includes(reply.status) || typeof reply.sessionId !== 'string' || !reply.sessionId) throw problem('terminalError')
       if (state.session?.sessionId && state.session.sessionId !== reply.sessionId) throw problem('terminalError')
       const replyCursor = reply.cursor
       if (replyCursor < state.cursor) return
       const fresh = replyCursor > state.cursor
-      const output = fresh && typeof reply.output === 'string' ? cleanTerminalText(reply.output) : ''
-      const truncated = fresh && reply.truncated ? '\n[output truncated]\n' : ''
-      set({ session: reply, cursor: Math.max(state.cursor, replyCursor), output: state.output + output + truncated })
+      if (!fresh && state.session?.status === reply.status) return
+      let output = state.output
+      if (fresh && reply.truncated) output += marker
+      if (fresh && typeof reply.output === 'string') output += cleanTerminalText(reply.output)
+      if (output.length > historyLimit) {
+        let start = output.length - historyLimit + marker.length
+        if (/[\udc00-\udfff]/.test(output[start])) start++
+        output = marker + output.slice(start)
+      }
+      set({ session: { sessionId: reply.sessionId, status: reply.status }, connected, cursor: replyCursor, output })
       if (reply.status !== 'running') stopPolling()
     }
     async function poll() {
-      if (polling || active || !state.session || state.session.status !== 'running') return
-      polling = true
+      if (pollController || active || state.session?.status !== 'running') return
       const controller = new AbortController()
       pollController = controller
       try {
@@ -648,7 +657,6 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
         }
       } finally {
         if (pollController === controller) pollController = undefined
-        polling = false
       }
     }
     function startPolling() {
@@ -657,29 +665,39 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
     }
     async function run(busy, action) {
       if (active) return
+      // Input and read both return all output since the supplied cursor.
+      // An older read must not append an overlapping range while input is in flight.
+      pollController?.abort()
+      pollController = undefined
       const life = new AbortController()
       active = life
       set({ busy, notice: null })
       try {
         await action(life.signal)
-         life.signal.throwIfAborted()
       } catch (error) {
         if (!life.signal.aborted) set({ notice: feedback(error?.uiKey || 'terminalError', errorMessage(error), 'error') })
       } finally {
         if (active === life) { active = undefined; set({ busy: '' }) }
       }
     }
+    const release = sessionId => terminalCall('close', { sessionId }, AbortSignal.timeout(6500))
     return {
       snapshot: () => state,
       subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) },
       async load() {
         await run('load', async signal => {
           let reply
-          try { reply = await workspaceCall('workspaces', undefined, signal); signal.throwIfAborted() }
-          catch (error) { throw Object.assign(error, { uiKey: 'terminalOffline' }) }
-          if (!Array.isArray(reply.workspaces)) throw problem('terminalError')
-          const rows = reply.workspaces.filter(row => row.binding && !row.error && (!fixedWorkspaceId || row.id === fixedWorkspaceId))
-          const workspaceId = fixedWorkspaceId || (rows.some(row => row.id === state.workspaceId) ? state.workspaceId : '')
+          try {
+            reply = await workspaceCall('workspaces', undefined, signal)
+            signal.throwIfAborted()
+            if (!Array.isArray(reply?.workspaces)) throw problem('invalidResponse')
+          } catch (error) {
+            signal.throwIfAborted()
+            set({ rows: [], workspaceId: '', loaded: false })
+            throw problem('terminalOffline', errorMessage(error))
+          }
+          const rows = reply.workspaces.filter(row => row?.binding && !row.error && (!fixedWorkspaceId || row.id === fixedWorkspaceId))
+          const workspaceId = rows.find(row => row.id === (fixedWorkspaceId || state.workspaceId))?.id ?? ''
           set({ rows, loaded: true, workspaceId })
         })
       },
@@ -689,11 +707,15 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
       },
       open() {
         if (!state.workspaceId || state.session || active) return
+        const row = state.rows.find(row => row.id === state.workspaceId)
+        if (!row) return
         return run('open', async signal => {
-          const reply = await terminalCall('open', { id: state.workspaceId }, signal)
-          set({ output: '', cursor: 0, session: null })
-          append(reply)
-          onSession?.(reply.sessionId)
+          const reply = await terminalCall('open', { id: row.id, expected: row.binding }, signal)
+          if (signal.aborted) {
+            if (reply?.sessionId) await release(reply.sessionId)
+            return
+          }
+          append(reply, row.binding)
           if (reply.status === 'running') startPolling()
         })
       },
@@ -701,6 +723,7 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
         if (!state.session || state.session.status !== 'running' || active || typeof text !== 'string' || !text) return
         return run('input', async signal => {
           const reply = await terminalCall('input', { sessionId: state.session.sessionId, data: text, after: state.cursor }, signal)
+          signal.throwIfAborted()
           append(reply)
         })
       },
@@ -717,19 +740,19 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
         const session = state.session
         if (!session || active) return
         return run('close', async signal => {
-          await terminalCall('close', { sessionId: session.sessionId }, signal)
+          await release(session.sessionId)
+          signal.throwIfAborted()
           stopPolling()
-          set({ session: null, output: '', cursor: 0 })
+          set({ session: null, connected: null, input: '', output: '', cursor: 0 })
         })
       },
       stop() {
         stopPolling()
         active?.abort()
         active = undefined
-        const session = state.session
-        if (!session) return
-        state = { ...state, session: null }
-        void terminalCall('close', { sessionId: session.sessionId }, AbortSignal.timeout(5000)).catch(() => {})
+        const { session, busy } = state
+        state = { ...state, busy: '', session: null, connected: null, input: '', output: '', cursor: 0 }
+        if (session && busy !== 'close') void release(session.sessionId).catch(() => {})
       },
     }
   }
@@ -783,8 +806,7 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
   function TerminalPage({ t, useTabInfo }) {
     const { tab } = useTabInfo()
     const workspaceId = typeof tab.navigation.params?.workspaceId === 'string' ? tab.navigation.params.workspaceId : ''
-    const sessionRef = React.useRef('')
-    const model = React.useMemo(() => createTerminalModel(request, terminalRequest, workspaceId, id => { sessionRef.current = id }), [workspaceId])
+    const model = React.useMemo(() => createTerminalModel(request, terminalRequest, workspaceId, t), [workspaceId, t])
     const state = React.useSyncExternalStore(model.subscribe, model.snapshot)
     const screenRef = React.useRef(null)
     const followScreen = React.useRef(true)
@@ -797,7 +819,6 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
       return () => {
         alive = false
         model.stop()
-        if (sessionRef.current) void terminalRequest('close', { sessionId: sessionRef.current }, AbortSignal.timeout(5000)).catch(() => {})
       }
     }, [model, workspaceId])
     React.useEffect(() => {
@@ -814,9 +835,10 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
       !session ? button(t(state.busy === 'open' ? 'terminalConnecting' : 'terminalConnect'), () => model.open(), { className: 'dsr-terminal-btn dsr-terminal-primary', disabled: disabled || !state.workspaceId }) :
         button(t('terminalDisconnect'), () => model.close(), { className: 'dsr-terminal-btn', disabled }),
       !state.loaded && !state.notice && h('p', { className: 'dsr-terminal-status', role: 'status' }, t('refreshing')),
-      state.loaded && !state.rows.length && h('p', { className: 'dsr-terminal-status' }, t('terminalEmpty')),
+      state.loaded && !session && !state.rows.length && h('p', { className: 'dsr-terminal-status' }, t('terminalEmpty')),
       selected && !session && h('p', { className: 'dsr-terminal-status' }, targetLabel(selected.binding)),
-      session && h('div', { className: 'dsr-terminal-status', role: 'status' }, session.status === 'running' ? `${t('terminalReady')} · ${targetLabel(selected.binding)}` : session.status === 'failed' ? t('terminalFailed') : t('terminalExited')),
+      session && h('div', { className: 'dsr-terminal-status', role: 'status' }, session.status === 'running' ? `${t('terminalReady')} · ${targetLabel(state.connected)}` : session.status === 'failed' ? t('terminalFailed') : t('terminalExited')),
+      state.loaded && session?.status === 'running' && JSON.stringify(selected?.binding) !== JSON.stringify(state.connected) && h('p', { className: 'dsr-terminal-error', role: 'alert' }, t('bindingChanged')),
       h('pre', { ref: screenRef, className: 'dsr-terminal-screen', role: 'log', tabIndex: 0, 'aria-label': t('terminalTitle'), onScroll: e => { const element = e.currentTarget; followScreen.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24 } }, state.output || (session ? '' : t('terminalHint'))),
       h('form', { className: 'dsr-terminal-form', onSubmit: e => { e.preventDefault(); void model.submit() } }, h('input', { className: 'dsr-terminal-input', value: state.input, disabled: !session || session.status !== 'running' || disabled, placeholder: t('terminalPlaceholder'), autoComplete: 'off', spellCheck: false, onChange: e => model.setInput(e.target.value), 'aria-label': t('terminalPlaceholder') }),
         button(t('terminalSend'), () => model.submit(), { className: 'dsr-terminal-btn dsr-terminal-primary', disabled: !session || session.status !== 'running' || disabled || !state.input.trim() }),
