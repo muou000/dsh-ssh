@@ -7,6 +7,15 @@ import { fixture } from '../support/host.js'
 
 const binding = { mode: 'remote', host: 'site', remoteRoot: '/app' }
 
+test('both route families reject malformed or oversized bodies before dispatch', async t => {
+  const { ctx, call } = await fixture(t)
+  registerWorkspaceUi(ctx)
+  for (const route of ['manage/bind', 'terminal/open']) {
+    assert.equal((await call(route, [])).status, 400)
+    assert.equal((await call(route, { id: 'x'.repeat(16384) })).status, 413)
+  }
+})
+
 test('only missing workspaces with a stored binding offer record removal', async t => {
   const { ctx, project, call } = await fixture(t)
   const row = await project('app')
