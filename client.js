@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
   const React = require('react')
   const h = React.createElement
   const namespace = 'dshSshManager'
-  const panel = 'dsh-ssh.workspaces'
+  const bindingListeners = new Set()
   const terminalPanel = '@muou000/dsh-ssh/terminal'
   const base = 'api/dsh-ssh/manage/'
   const terminalBase = 'api/dsh-ssh/terminal/'
@@ -123,6 +123,9 @@ window.__ModuleLoader__.load({
       throw problem('failed', data?.message || `HTTP ${response.status}`)
     }
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw problem('invalidResponse')
+    if (['bind', 'unbind', 'remote', 'forget'].includes(action)) {
+      for (const notify of bindingListeners) notify(data.workspace?.id ?? data.removed)
+    }
     return data
   }
   async function terminalRequest(action, body, signal) {
@@ -194,7 +197,7 @@ window.__ModuleLoader__.load({
       return ['remote', { name, binding }]
     }
     if (!d.id) throw problem('selectWorkspace')
-    return ['bind', { id: d.id, binding, expected: d.original, ...(d.reuseFrom ? { reuseFrom: d.reuseFrom } : {}) }]
+    return ['bind', { id: d.id, binding, expected: d.original }]
   }
 
   function workspace(value) {
@@ -333,9 +336,9 @@ window.__ModuleLoader__.load({
           return
         }
         if (!source?.binding || source.error) return
-        const copied = draftFor('local', source)
+        const { method, host, root, user, port, key, auth, service } = draftFor('local', source)
         clearPassword()
-        set({ form: { ...draft, ...copied, kind: draft.kind, id: draft.id, original: draft.original, reuseFrom: id }, pending: null, tested: null, notice: null, result: null })
+        set({ form: { ...draft, method, host, root, user, port, key, auth, service, reuseFrom: id }, pending: null, tested: null, notice: null, result: null })
       },
       choose(id) {
         if (active || state.form?.kind !== 'local') return
@@ -589,11 +592,8 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
             h('code', { className: 'dsr-path' }, row.directory), row.error && h('div', { role: 'alert', className: 'dsr-error' }, `${t('recordError')} · ${row.error}`)),
           !pendingRemoval && h('div', { className: 'dsr-actions' }, row.binding && button(t('open'), () => model.open(row), { disabled }), row.binding && button(t('edit'), () => (onBegin ? onBegin('edit', row) : model.begin('edit', row)), { disabled }),
             row.binding ? button(t('unbind'), () => model.askRemove(row), { disabled }) : canForget && button(t('forget'), () => model.askRemove(row), { disabled, className: 'dsr-danger' })),
-          pendingRemoval && row.binding && h('div', { className: 'dsr-callout', role: 'group', 'aria-label': t(title) }, h('strong', null, t(title)),
-            h('p', null, t(hint)), h('div', { className: 'dsr-actions' }, button(t('unbind'), () => model.unbind(), { disabled, className: 'dsr-danger' }),
-              button(t('cancel'), () => model.askRemove(null), { disabled, ref: confirmCancel }))),
-          pendingRemoval && canForget && h('div', { className: 'dsr-callout', role: 'group', 'aria-label': t(title) }, h('strong', null, t(title)),
-            h('p', null, t(hint)), h('div', { className: 'dsr-actions' }, button(t('forget'), () => model.forget(), { disabled, className: 'dsr-danger' }),
+          pendingRemoval && (row.binding || canForget) && h('div', { className: 'dsr-callout', role: 'group', 'aria-label': t(title) }, h('strong', null, t(title)),
+            h('p', null, t(hint)), h('div', { className: 'dsr-actions' }, button(t(canForget ? 'forget' : 'unbind'), canForget ? model.forget : model.unbind, { disabled, className: 'dsr-danger' }),
               button(t('cancel'), () => model.askRemove(null), { disabled, ref: confirmCancel }))))
       })))
   }
@@ -763,33 +763,54 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
   function createWorkspaceSource(ctx, sessionId) {
     let value = null
     const listeners = new Set()
-    let loading = false
+    let target, pending
+    let stops = []
     const publish = next => {
-      if (value?.id === next?.id && value?.binding === next?.binding) return
+      if (value === next) return
       value = next
       for (const listener of [...listeners]) listener()
     }
-    const refresh = async () => {
-      if (loading) return
-      loading = true
+    const refresh = async (force = false) => {
+      const cwd = ctx.sessions.list.getSnapshot().items.find(row => row.sessionId === sessionId)?.cwd
+      const workspaces = ctx.workspaces.list.getSnapshot().items
+      const workspace = workspaces.find(row => row.sessionIds?.includes(sessionId))
+        ?? (typeof cwd === 'string' ? workspaces.find(row => row.path === cwd) : undefined)
+      if (!force && target === workspace?.workspaceId && (pending || value?.binding)) return
+      pending?.abort()
+      if (target !== workspace?.workspaceId) publish(null)
+      target = workspace?.workspaceId
+      if (!workspace) return
+      const controller = new AbortController()
+      pending = controller
       try {
-        const cwd = ctx.sessions.list.getSnapshot().items.find(row => row.sessionId === sessionId)?.cwd
-        const workspaces = ctx.workspaces.list.getSnapshot().items
-        const workspace = workspaces.find(row => row.sessionIds?.includes(sessionId))
-          ?? (typeof cwd === 'string' ? workspaces.find(row => row.path === cwd) : undefined)
-        if (!workspace) { publish(null); return }
-        const catalog = await request('workspaces')
+        const catalog = await request('workspaces', undefined, controller.signal)
+        if (controller.signal.aborted) return
         const row = catalog.workspaces?.find(item => item.id === workspace.workspaceId || item.directory === workspace.path)
         publish(row?.binding && !row.error ? { ...row, id: row.id || workspace.workspaceId } : null)
-      } catch { publish(null) } finally { loading = false }
+      } catch {
+        if (!controller.signal.aborted) publish({ unavailable: true })
+      } finally {
+        if (pending === controller) pending = undefined
+      }
     }
-    void refresh()
+    const changed = id => { if (target === id) void refresh(true) }
     return {
       getSnapshot: () => value,
+      retry: () => refresh(true),
       subscribe(listener) {
         listeners.add(listener)
-        const stops = [ctx.sessions?.list, ctx.workspaces?.list].filter(source => source && typeof source.subscribe === 'function').map(source => source.subscribe(() => { void refresh(); listener() }))
-        return () => { listeners.delete(listener); for (const stop of stops) stop?.() }
+        if (listeners.size === 1) {
+          bindingListeners.add(changed)
+          stops = [ctx.sessions.list, ctx.workspaces.list].map(source => source.subscribe?.(() => { void refresh() }))
+          void refresh(true)
+        }
+        return () => {
+          listeners.delete(listener)
+          if (listeners.size) return
+          bindingListeners.delete(changed)
+          pending?.abort()
+          for (const stop of stops) stop?.()
+        }
       },
     }
   }
@@ -797,6 +818,7 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
   function SshTerminalGuide({ t, useTabInfo, workspaceSource }) {
     const { tab } = useTabInfo()
     const workspace = React.useSyncExternalStore(workspaceSource.subscribe, workspaceSource.getSnapshot, workspaceSource.getSnapshot)
+    if (workspace?.unavailable) return button(`${t('terminalTitle')} · ${t('retry')}`, workspaceSource.retry, { title: t('terminalOffline') })
     if (!workspace?.binding) return null
     return h('button', {
       type: 'button', className: 'dsr-terminal-guide', 'aria-label': t('terminalTitle'),
@@ -918,7 +940,7 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
         h(Board, { state, model, t, externalBusy, showChoices: false, headingRef: heading }))
     } else {
       const unavailable = !state.loaded || disabled
-      const noLocal = state.loaded && !state.rows.some(row => !row.binding && !row.error)
+      const noLocal = typeof renderFactorySlot !== 'function' && state.loaded && !state.rows.some(row => !row.binding && !row.error)
       content = h(React.Fragment, null,
         h(Feedback, { state, model, t, externalBusy }),
         !state.loaded && (state.notice ? reload : h('p', { className: 'dsr-hint', role: 'status' }, t('refreshing'))),
@@ -982,17 +1004,6 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
     return screen(kind, `${kind}Intro`,
       h(Form, { state, model, t, externalBusy, autoFocus: !inline, showCancel: !inline, onCancel: kind === 'remote' ? onCancel : manage }),
       navigation)
-  }
-  function Page({ t, openWorkspace, renderFactorySlot }) {
-    const model = React.useMemo(() => createModel(request, openWorkspace), [openWorkspace])
-    const state = React.useSyncExternalStore(model.subscribe, model.snapshot)
-    React.useEffect(() => { void model.load(); return model.stop }, [model])
-    const d = state.form, current = d?.kind || 'title'
-    return h('main', { className: 'dsr-page', 'aria-label': t('title') }, h('style', null, css), h('div', { className: 'dsr-content' },
-      d && button(t('back'), () => model.back(), { disabled: !!state.busy, className: 'dsr-back' }),
-      h('header', { className: 'dsr-top' }, h('div', null, h('h1', { className: 'dsr-heading' }, t(current)), h('p', { className: 'dsr-sub' }, t(d ? `${current}Intro` : 'intro'))),
-        !d && button(t(state.busy === 'refresh' ? 'refreshing' : state.busy === 'open' ? 'opening' : 'refresh'), () => model.load(), { disabled: !!state.busy })),
-      d ? h(Form, { state, model, t, renderFactorySlot }) : h(Board, { state, model, t })))
   }
   return {
     inject: ['locale', 'uiWorkspace', 'workspaces', 'workspaceChooser'],

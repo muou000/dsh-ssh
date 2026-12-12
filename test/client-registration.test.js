@@ -194,3 +194,54 @@ test('SSH local binding stays in the manager and remote creation picks its regis
   assert.equal(requests[2][1].binding.mode, 'deploy')
   assert.equal(requests[4][1].binding.mode, 'remote')
 })
+
+test('the guide drops late catalog results and shares subscriptions until last unsubscribe', async t => {
+  let cwd = '/a', change, stops = 0
+  const runtime = setup({
+    sessions: { list: {
+      getSnapshot: () => ({ items: [{ sessionId: 's', cwd }] }),
+      subscribe(fn) { change = fn; return () => stops++ },
+    } },
+    workspaces: { list: { getSnapshot: () => ({ items: ['a', 'b'].map(id => ({ workspaceId: id, path: '/' + id })) }) } },
+  })
+  const first = Promise.withResolvers()
+  const response = id => ({ ok: true, json: async () => ({ workspaces: [{ id, binding: { host: id } }] }) })
+  const fetch = t.mock.method(globalThis, 'fetch', async () => cwd === '/a' ? first.promise : response('b'))
+  runtime.start()
+  t.after(runtime.stop)
+  const { workspaceSource } = runtime.slots.get(guide).options.inject('s')
+  const stopOne = workspaceSource.subscribe(() => {})
+  const stopTwo = workspaceSource.subscribe(() => {})
+  change()
+  assert.equal(fetch.mock.callCount(), 1)
+  cwd = '/b'
+  change()
+  assert.ok(fetch.mock.calls[0].arguments[1].signal.aborted)
+  await new Promise(resolve => setImmediate(resolve))
+  first.resolve(response('a'))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(workspaceSource.getSnapshot().id, 'b')
+  stopOne()
+  assert.equal(stops, 0)
+  stopTwo()
+  assert.equal(stops, 1)
+})
+
+test('reusing a remote connection keeps local deployment mode and build directory', async () => {
+  const { createModel } = createSshClient(() => ({}))
+  const local = { id: 'local', directory: '/local' }
+  const source = { id: 'source', directory: '/src', binding: { mode: 'remote', host: 'site', remoteRoot: '/app' } }
+  let saved
+  const model = createModel(async (action, body) => {
+    if (action === 'workspaces') return { workspaces: [local, source] }
+    saved = body
+    return { workspace: { ...local, binding: body.binding } }
+  })
+  await model.load()
+  model.begin('local')
+  model.field('id', 'local')
+  model.field('source', 'build')
+  model.reuse('source')
+  await model.submit('save')
+  assert.deepEqual(saved, { id: 'local', expected: null, binding: { mode: 'deploy', host: 'site', remoteRoot: '/app', source: 'build' } })
+})
