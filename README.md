@@ -52,4 +52,6 @@ npm pack --dry-run
 
 测试使用临时目录和模拟的 SSH 进程，不连接真实服务器。Linux 上的集成测试会通过 `python3` 运行实际的远端程序，还可运行 `python3 -B test/worker_test.py` 检查日志截断。
 
-维护者提交新版本和生成的 `client.js` 后，推送与包版本匹配的 `v<版本号>` 标签即可触发 npm 公开发布。工作流先在 Windows 和 Linux 上检查已提交的产物和测试，再使用仓库 Secret `NPM_TOKEN` 发布。[发布工作流](https://github.com/muou000/dsh-ssh/blob/main/.github/workflows/publish.yml) · [MIT 许可证](LICENSE)
+维护者在 npm 包设置的 **Trusted Publisher** 中选择 GitHub Actions，填写组织或用户 `muou000`、仓库 `dsh-ssh`、工作流文件名 `publish.yml`，环境留空。发布使用 OIDC，无需在 GitHub 中保存 npm 令牌。
+
+提交新版本和生成的 `client.js` 后，推送与包版本匹配的 `v<版本号>` 标签。工作流先在 Windows 和 Linux 上执行检查，再发布带来源证明的 npm 包。分支和 PR 只执行检查。[发布工作流](https://github.com/muou000/dsh-ssh/blob/main/.github/workflows/publish.yml) · [MIT 许可证](LICENSE)
