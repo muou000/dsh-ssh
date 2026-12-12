@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
+import test from 'node:test'
+import { previewArtifact, withArtifact } from '../lib/artifact.js'
+import { createRemoteClient } from '../lib/remote.js'
+import { fixture } from '../support/host.js'
+
+for (const stream of ['stdout', 'stderr']) {
+  test(`a remote ${stream} error terminates the transport and rejects the operation`, { timeout: 3000 }, async () => {
+    const killed = []
+    const client = createRemoteClient(() => {
+      const child = Object.assign(new EventEmitter(), {
+        stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
+        kill(signal) { killed.push(signal); child.emit('close', null, signal) },
+      })
+      child.stdin.resume()
+      child.stdin.once('finish', () => child[stream].emit('error', new Error('stream closed')))
+      return child
+    })
+    await assert.rejects(client.inspectRemote({ mode: 'remote', host: 'site', remoteRoot: '/' }), /stream closed/)
+    assert.deepEqual(killed, ['SIGKILL'])
+  })
+}
+
+const linux = { skip: process.platform !== 'linux', timeout: 15000 }
+
+test('Linux worker receives a real archive, switches current, and reads the new release', linux, async t => {
+  const { project, root } = await fixture(t)
+  const { path } = await project('app')
+  const binding = { host: 'test', mode: 'deploy', remoteRoot: join(root, 'remote'), source: 'dist' }
+  await mkdir(join(path, 'dist'))
+  // Run only the worker locally, with the production bootstrap and stdin framing.
+  const client = createRemoteClient((command, args, options) => {
+    assert.equal(command, 'ssh')
+    const match = /^exec python3 -I -B -c '([^']+)'$/.exec(args.at(-1))
+    return spawn('python3', ['-I', '-B', '-c', match[1]], { ...options, timeout: 5000 })
+  })
+  assert.equal((await client.inspectRemote(binding)).exists, false)
+  let previous = null
+  for (const text of ['first', 'second']) {
+    await writeFile(join(path, 'dist', 'index.txt'), text)
+    const { digest } = await previewArtifact(path, binding)
+    const result = await withArtifact(path, binding, digest, undefined, archive => client.publishRemote(binding, archive))
+    assert.equal(result.previous, previous)
+    previous = result.current
+    assert.equal((await client.inspectRemote(binding)).current, result.current)
+    const read = await client.operateRemote(binding, { action: 'read', path: 'current/index.txt' })
+    assert.equal(read.text, text)
+  }
+})

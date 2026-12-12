@@ -103,14 +103,18 @@ def service_command(args):
             if truncated:
                 require(args[0] == 'journalctl', 'service output too large')
                 size = len(data)
+                # journalctl returns the newest records last, in chronological order.
+                data = data[-TEXT_LIMIT:]
                 while True:
                     more = process.stdout.read(65536)
                     if not more:
                         break
                     size += len(more)
                     require(size <= 2 * 1024 * 1024, 'journal output too large, request fewer lines')
+                    data = (data + more)[-TEXT_LIMIT:]
+                data = re.sub(br'^[\x80-\xbf]{1,3}', b'', data)
             code = process.wait()
-            text = data[:TEXT_LIMIT].decode('utf-8', 'replace')
+            text = data.decode('utf-8', 'replace')
             require(code == 0, text[:2048] or 'systemd command failed (%d)' % code)
             return dict(text=text, truncated=truncated)
         finally:
