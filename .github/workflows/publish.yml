@@ -1,13 +1,33 @@
 name: Publish npm package
 on:
   push:
+    branches: [main]
     tags: ['v*']
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
-  id-token: write
 jobs:
+  check:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm run check
+      - if: runner.os == 'Linux'
+        run: python3 -B test/worker_test.py
+      - run: npm pack --dry-run
   publish:
+    needs: check
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_type == 'tag')
+    permissions:
+      contents: read
+      id-token: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -15,9 +35,6 @@ jobs:
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
-      - run: npm install
-      - run: npm run build:client
-      - run: npm run check
       - name: Verify tag version
         if: github.ref_type == 'tag'
         run: test "$(node -p "require('./package.json').version")" = "${GITHUB_REF_NAME#v}"

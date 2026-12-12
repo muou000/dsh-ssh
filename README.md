@@ -7,7 +7,7 @@
 1. 在 DSH **插件 → 添加插件** 中安装并启用 `@muou000/dsh-workspace-chooser`。已经启用选择器的用户可直接进行下一步。
 2. 在同一页面安装并启用 `@muou000/dsh-ssh`。打开 **添加工作区 → SSH 工作区**，选择要配置的工作方式。如果看不到 SSH 入口，请在插件页分别确认两个包的启用状态。[选择器安装说明](https://github.com/muou000/dsh-workspace-chooser#readme)
 
-运行 DSH 的主机需要能调用 OpenSSH 客户端。远程巡检和部署工具面向 Linux，服务器的非交互 SSH 会话需能找到 Python 3.8+ 的 `python3`。服务日志和重启功能使用 SSH 账户的 systemd 用户服务。
+运行 DSH 的主机需要能调用 OpenSSH 客户端，发布构建产物时还需要 `tar`。远程巡检和部署工具面向 Linux，服务器的非交互 SSH 会话需能找到 Python 3.8+ 的 `python3`。服务日志和重启功能使用 SSH 账户的 systemd 用户服务。升级插件后，如 DSH 提示需要重启，请完全退出并重新打开应用。
 
 ## 选择工作方式
 
@@ -24,7 +24,7 @@
 
 进入已绑定工作区的对话，展开**右侧栏 → 开始 → SSH 终端**。打开后会直接连接该对话绑定的服务器并进入配置的远程目录，无需再次选择主机。只有能读取当前工作区绑定的对话才显示此入口。
 
-**执行**发送命令，**中断**发送 Ctrl+C，**断开**结束远端 shell。终端适合运行命令和查看输出，`vim`、`top` 等全屏程序的显示能力有限。
+**执行**发送命令，**中断**发送 Ctrl+C，**断开**结束远端 shell。修改工作区绑定不会迁移已打开的终端；刷新后请核对当前目标，断开并重新连接才会使用新绑定。终端只保留最近的输出，`vim`、`top` 等全屏程序的显示能力有限。
 
 ## Agent 工具与绑定管理
 
@@ -36,6 +36,8 @@
 | `ssh_deploy` | 在部署模式下预览本地构建产物，按预览摘要发布 |
 | `ssh_restart_service` | 重启该工作区配置的 systemd 用户服务 |
 
+`ssh_deploy` 首次发布需要专用空目录或可由该账户创建的路径。产物最多 8192 个条目、单文件 32 MiB、合计 128 MiB。发布前先检查预览中的目标、文件数和跳过项；产物或目标变动后须重新预览。发布成功会切换 `current`，不会自动重启服务或删除旧版本。
+
 在 **管理 SSH 工作区** 中可以编辑或解除绑定。解除绑定保留本地目录、会话和远端文件。如果原工作区目录已经消失，管理列表会在可安全清理的记录旁显示 **删除记录**。它清理 SSH 绑定及其对应凭据，DSH 工作区本身仍可从左侧工作区菜单单独管理。
 
 ## 开发与发布
@@ -43,9 +45,11 @@
 兼容 DSH `>=0.2.2-rc.5 <0.3.0`。使用 Node.js 22+ 在仓库根目录运行：
 
 ```sh
-npm install
-npm run build:client
+npm run build:client  # 修改客户端源码后执行
 npm run check
+npm pack --dry-run
 ```
 
-维护者提交新版本和生成的 `client.js` 后，推送与包版本匹配的 `v<版本号>` 标签即可触发 npm 公开发布。工作流从仓库 Secret `NPM_TOKEN` 读取发布凭据。[发布工作流](.github/workflows/publish.yml) · [MIT 许可证](LICENSE)
+测试使用临时目录和模拟的 SSH 进程，不连接真实服务器。Linux 上的集成测试会通过 `python3` 运行实际的远端程序，还可运行 `python3 -B test/worker_test.py` 检查日志截断。
+
+维护者提交新版本和生成的 `client.js` 后，推送与包版本匹配的 `v<版本号>` 标签即可触发 npm 公开发布。工作流先在 Windows 和 Linux 上检查已提交的产物和测试，再使用仓库 Secret `NPM_TOKEN` 发布。[发布工作流](https://github.com/muou000/dsh-ssh/blob/main/.github/workflows/publish.yml) · [MIT 许可证](LICENSE)

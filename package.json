@@ -4,12 +4,16 @@
   "description": "SSH workspace bindings, deployment tools and a right-sidebar terminal for DeepSeek Harness.",
   "type": "module",
   "license": "MIT",
-  "repository": { "type": "git", "url": "https://github.com/muou000/dsh-ssh.git" },
+  "repository": { "type": "git", "url": "git+https://github.com/muou000/dsh-ssh.git" },
   "publishConfig": { "access": "public", "registry": "https://registry.npmjs.org" },
-  "bin": { "dsh-ssh": "./bin/dsh-ssh.js" },
+  "bin": { "dsh-ssh": "bin/dsh-ssh.js" },
   "exports": { ".": "./index.js", "./client": "./client.js", "./package.json": "./package.json", "./icon": "./icon.svg", "./locale/*.json": "./locale/*.json" },
-  "files": ["index.js", "client.js", "client/ssh.js", "lib", "bin", "icon.svg", "locale", "README.md", "LICENSE", ".github", "cordis.patch.yml"],
-  "scripts": { "check": "node scripts/build-client.mjs --check && node --check index.js && node --check client/ssh.js && node --check client.js && node --test", "build:client": "node scripts/build-client.mjs" },
+  "files": ["index.js", "client.js", "lib/*.js", "lib/*.cjs", "lib/remote.py", "bin/dsh-ssh.js", "icon.svg", "locale/*.json", "cordis.patch.yml"],
+  "scripts": {
+    "build:client": "node scripts/build-client.mjs",
+    "test": "node --test",
+    "check": "node scripts/build-client.mjs --check && node --check client.js && node --check bin/dsh-ssh.js && node --check lib/askpass-helper.cjs && node --check lib/probe-host-key.cjs && npm test"
+  },
   "engines": { "node": ">=22", "dsh": ">=0.2.2-rc.5 <0.3.0" },
   "dsh": { "bundle": { "patch": "./cordis.patch.yml" }, "client": { "platform": "web", "immediately": true, "inject": ["@muou000/dsh-workspace-chooser"] } },
   "dependencies": { "@muou000/dsh-workspace-chooser": "^0.1.4" }
