@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict'
+import { mkdir, rmdir } from 'node:fs/promises'
+import test from 'node:test'
+import { bindWorkspace, getBinding, readStoredBinding, validateBinding } from '../lib/binding.js'
+import { registerWorkspaceUi } from '../lib/workspace-ui.js'
+import { fixture } from '../support/host.js'
+
+const binding = { mode: 'remote', host: 'site', remoteRoot: '/app' }
+
+test('only missing workspaces with a stored binding offer record removal', async t => {
+  const { ctx, project, call } = await fixture(t)
+  const row = await project('app')
+  registerWorkspaceUi(ctx)
+  await bindWorkspace(row.path, binding)
+  await rmdir(row.path)
+  const view = async () => (await call('manage/workspaces')).data.workspaces[0]
+  const { id, expected } = await view()
+  assert.equal(typeof expected, 'string')
+  await mkdir(row.path)
+  assert.equal((await call('manage/forget', { id, expected })).status, 409)
+  await rmdir(row.path)
+  assert.equal((await call('manage/forget', { id, expected })).status, 200)
+  assert.equal(await readStoredBinding(row.path), null)
+  assert.equal(await view(), undefined)
+  assert.equal((await call('manage/forget', { id, expected })).status, 409)
+})
+
+test('two clients editing the same original binding cannot overwrite each other', async t => {
+  const { ctx, project, call } = await fixture(t)
+  const row = await project('app')
+  registerWorkspaceUi(ctx)
+  const changes = ['one', 'two'].map(host => call('manage/bind', { id: row.id, expected: null, binding: { ...binding, host } }))
+  const replies = await Promise.all(changes)
+  assert.deepEqual(replies.map(r => r.status).sort(), [200, 409])
+  const winner = replies.find(r => r.status === 200).data.workspace.binding
+  assert.deepEqual(await getBinding(row.path), winner)
+  assert.deepEqual(await bindWorkspace(row.path, winner), winner)
+  assert.equal((await call('manage/unbind', { id: row.id, expected: winner })).status, 200)
+  assert.equal(await getBinding(row.path), null)
+})
+
+test('direct endpoint and deployment path normalization are stable across saves', () => {
+  const normalized = validateBinding({ mode: 'deploy', connection: {}, host: '[2001:0db8::1]', remoteRoot: '/app/./', source: 'build\\dist/', service: 'site' })
+  assert.deepEqual(normalized, { mode: 'deploy', connection: { port: 22 }, host: '2001:db8::1', remoteRoot: '/app', source: 'build/dist', service: 'site.service' })
+  assert.deepEqual(validateBinding(normalized), normalized)
+})
