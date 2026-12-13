@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { resolve } from 'node:path'
 import test from 'node:test'
 import { registerSsh } from '../index.js'
 
@@ -16,7 +17,7 @@ test('Agent tools follow the workspace binding and current mode', async () => {
     },
   }
   let binding = null
-  const workspace = 'C:\\project'
+  const workspace = resolve('project')
   const agent = { session: { header: { cwd: workspace } } }
   const refresh = registerSsh({ tools: registry }, {
     registry,
