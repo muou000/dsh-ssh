@@ -48,6 +48,16 @@ test('two clients editing the same original binding cannot overwrite each other'
   assert.equal(await getBinding(row.path), null)
 })
 
+test('binding saves refresh Agent tool visibility after persistence', async t => {
+  const { ctx, project, call } = await fixture(t)
+  const row = await project('app')
+  const changed = []
+  registerWorkspaceUi(ctx, { onBindingChanged: async workspace => changed.push(workspace) })
+  const result = await call('manage/bind', { id: row.id, expected: null, binding })
+  assert.equal(result.status, 200)
+  assert.deepEqual(changed, [row.path])
+})
+
 test('direct endpoint and deployment path normalization are stable across saves', () => {
   const normalized = validateBinding({ mode: 'deploy', connection: {}, host: '[2001:0db8::1]', remoteRoot: '/app/./', source: 'build\\dist/', service: 'site' })
   assert.deepEqual(normalized, { mode: 'deploy', connection: { port: 22 }, host: '2001:db8::1', remoteRoot: '/app', source: 'build/dist', service: 'site.service' })

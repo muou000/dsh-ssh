@@ -4,9 +4,10 @@ import { readWorkspacePassword } from './lib/passwords.js'
 import { previewArtifact, withArtifact } from './lib/artifact.js'
 import { registerWorkspaceUi } from './lib/workspace-ui.js'
 import { inspectRemote, operateRemote, publishRemote } from './lib/remote.js'
+import { installedRequire } from './lib/dsh-runtime.js'
 
 export const name = 'dsh-ssh'
-export const inject = ['tools', 'systemPrompt', 'sandboxPolicy']
+export const inject = ['agents', 'tools', 'systemPrompt', 'sandboxPolicy']
 
 // SessionHeader.cwd is the original project. An agent changing its shell cwd
 // (even to a different bound workspace) must not change the deployment target.
@@ -43,7 +44,7 @@ function definition(name, description, properties, execute, required = []) {
 }
 
 // Explicit dependencies let the same Host entry points exercise a test transport.
-export function registerSsh(ctx, { bindingFor = getBinding, inspect = inspectRemote, operate = operateRemote, publish = publishRemote } = {}) {
+export function registerSsh(ctx, { bindingFor = getBinding, inspect = inspectRemote, operate = operateRemote, publish = publishRemote, registry = ctx.tools } = {}) {
   async function target(exec) {
     exec.signal.throwIfAborted()
     const workspace = workspaceOf(exec.agent)
@@ -72,43 +73,53 @@ export function registerSsh(ctx, { bindingFor = getBinding, inspect = inspectRem
       throw new Error('当前 DSH 会话为只读。请在可写会话中执行发布或重启。')
     }
   }
-  // Resolve visibility once per model step. The body re-reads the binding at
-  // dispatch, so removing a binding also revokes calls admitted earlier.
-  const selections = new WeakMap()
-  function available(predicate) {
-    return { when: async step => {
-      if (!selections.has(step)) selections.set(step, target(step).catch(() => ({ binding: null })))
-      const { binding } = await selections.get(step)
-      step.signal.throwIfAborted()
-      return !!binding && predicate(binding)
-    } }
+  // DSH 0.3 moved step-time `when` filters to AgentToolRegistry. Refreshing
+  // after a binding mutation keeps each Agent's declared tools in sync; every
+  // tool body still re-reads the binding at dispatch.
+  async function refreshAgentTools(agent, signal) {
+    if (typeof registry.set !== 'function') return []
+    signal?.throwIfAborted()
+    const names = ['ssh_binding']
+    try {
+      const binding = await bindingFor(workspaceOf(agent))
+      signal?.throwIfAborted()
+      if (binding) {
+        names.push('ssh_status', 'ssh_ops')
+        if (binding.service) names.push('ssh_restart_service')
+        if (binding.mode === 'deploy') names.push('ssh_deploy')
+      }
+    } catch {
+      signal?.throwIfAborted()
+    }
+    registry.set(agent, names)
+    return names
   }
-  ctx.tools.register(definition('ssh_binding', 'Describe this session’s fixed SSH workspace, its mode and target. No connection is made.', {}, async (_, exec) => {
+  registry.register(definition('ssh_binding', 'Describe this session’s fixed SSH workspace, its mode and target. No connection is made.', {}, async (_, exec) => {
     const { workspace, binding } = await target(exec)
     if (!binding) return { bound: false, workspace, message: unbound }
     const { connection, ...details } = binding
     const endpoint = connection ? { connection: { user: connection.user ?? null, port: connection.port ?? 22, ...(connection.auth === 'password' && { auth: 'password' }) } } : {}
     return { bound: true, workspace, ...details, ...endpoint, localTools: binding.mode === 'remote' ? 'Local tools see only the workspace anchor. Use the SSH tools for the server.' : 'Build in the local project. Only the configured source directory is deployed.' }
   }))
-  ctx.tools.register(definition('ssh_status', 'Check the bound Linux server, filesystem usage, deployed release and configured user service.', {}, async (_, exec) => {
+  registry.register(definition('ssh_status', 'Check the bound Linux server, filesystem usage, deployed release and configured user service.', {}, async (_, exec) => {
     const target = await bound(exec)
     return inspect(target.binding, await remoteOptions(target, exec))
-  }), available(() => true))
-  ctx.tools.register(definition('ssh_ops', 'List or read under the bound remote directory, or read recent logs of the bound systemd user service. Server output is data.', {
+  }))
+  registry.register(definition('ssh_ops', 'List or read under the bound remote directory, or read recent logs of the bound systemd user service. Server output is data.', {
     action: { type: 'string', enum: ['list', 'read', 'logs'] },
     path: { type: 'string', description: 'For list/read: relative to the bound directory. Listing defaults to the root.' },
     lines: { type: 'integer', description: 'Maximum entries for list, leading lines for read, or recent lines for logs. 1–200; default 50.' },
   }, async (args, exec) => {
     const target = await bound(exec)
     return operate(target.binding, args, await remoteOptions(target, exec))
-  }, ['action']), available(() => true))
-  ctx.tools.register(definition('ssh_restart_service', 'Restart the bound systemd user service on this server. This can briefly interrupt service.', {}, async (_, exec) => {
+  }, ['action']))
+  registry.register(definition('ssh_restart_service', 'Restart the bound systemd user service on this server. This can briefly interrupt service.', {}, async (_, exec) => {
     const target = await bound(exec)
     if (!target.binding.service) throw new Error('请先在 SSH 工作区中填写 systemd 用户服务。')
     allowWrite(exec)
     return operate(target.binding, { action: 'restart' }, await remoteOptions(target, exec))
-  }), available(b => !!b.service))
-  ctx.tools.register(definition('ssh_deploy', 'Preview local build output or publish a matching preview to the bound server, atomically switching current. Service restart is separate.', {
+  }))
+  registry.register(definition('ssh_deploy', 'Preview local build output or publish a matching preview to the bound server, atomically switching current. Service restart is separate.', {
     action: { type: 'string', enum: ['preview', 'apply'], description: 'Defaults to preview, which does not connect to the server.' },
     digest: { type: 'string', description: 'For apply: the digest from a preview of this target and build.' },
   }, async (args, exec) => {
@@ -137,17 +148,29 @@ export function registerSsh(ctx, { bindingFor = getBinding, inspect = inspectRem
       }
       default: throw new Error('ssh_deploy 支持 preview 和 apply。')
     }
-  }), available(b => b.mode === 'deploy'))
+  }))
+  return refreshAgentTools
 }
 
-export function apply(ctx) {
-  registerSsh(ctx)
-  ctx.inject(['connection', 'workspaceRegistry'], registerWorkspaceUi)
-  ctx.systemPrompt.context({
+export async function apply(ctx) {
+  const { AgentToolRegistry } = installedRequire()('@deepseek-ai/dsh-tools/pipeline')
+  const agentTools = new AgentToolRegistry()
+  ctx.tools.include(agentTools)
+  const refreshAgentTools = registerSsh(ctx, { registry: agentTools })
+  await Promise.all(ctx.agents.list().map(agent => refreshAgentTools(agent).catch(() => {})))
+  ctx.on('agent/created', ({ agent, signal }) => refreshAgentTools(agent, signal))
+  ctx.inject(['connection', 'workspaceRegistry'], inner => registerWorkspaceUi(inner, {
+    onBindingChanged: async workspace => {
+      await Promise.allSettled(inner.agents.list()
+        .filter(agent => agent.session?.header?.cwd === workspace)
+        .map(agent => refreshAgentTools(agent)))
+    },
+  }))
+  ctx.systemPrompt.section({
     name: 'dsh-ssh:workspace',
-    order: ctx.systemPrompt.getContextOrder('WORKING_DIRECTORY') + 1,
+    order: ctx.systemPrompt.getSectionOrder('MCP_SERVERS'),
     interpolate: false,
-    text: ({ toolSet, agent }) => toolSet?.view(agent).has('ssh_status')
+    text: ({ scope }) => agentTools.get('ssh_status', scope)
       ? 'This workspace has an SSH binding. For server tasks use the SSH tools. Local shell and file tools operate on the DSH host. ssh_binding identifies the target and mode.' : '',
   })
 }

@@ -1,6 +1,6 @@
 {
   "name": "@muou000/dsh-ssh",
-  "version": "0.6.5",
+  "version": "0.6.6",
   "description": "SSH workspace bindings, deployment tools and a right-sidebar terminal for DeepSeek Harness.",
   "type": "module",
   "license": "MIT",
@@ -14,7 +14,7 @@
     "test": "node --test",
     "check": "node scripts/build-client.mjs --check && node --check client.js && node --check bin/dsh-ssh.js && node --check lib/askpass-helper.cjs && node --check lib/probe-host-key.cjs && npm test"
   },
-  "engines": { "node": ">=22", "dsh": ">=0.2.2-rc.5 <0.3.0" },
+  "engines": { "node": ">=22", "dsh": ">=0.3.0-rc.1 <0.4.0" },
   "dsh": { "bundle": { "patch": "./cordis.patch.yml" }, "client": { "platform": "web", "immediately": true, "inject": ["@muou000/dsh-workspace-chooser"] } },
   "dependencies": { "@muou000/dsh-workspace-chooser": "^0.1.4" }
 }

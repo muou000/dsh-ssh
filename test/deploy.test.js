@@ -61,10 +61,15 @@ test('agent deployment uses the original workspace, respects read-only and reche
   await writeFile(join(dist, 'file'), 'app')
   const tools = new Map()
   let mode = 'read-only', reads = 0
+  const agentTools = {
+    register(tool) { tools.set(tool.name, tool.execute) },
+    set() {},
+  }
   registerSsh({
-    tools: { register(tool) { tools.set(tool.name, tool.execute) } },
+    tools: agentTools,
     sandboxPolicy: { resolve: () => ({ mode }) },
   }, {
+    registry: agentTools,
     bindingFor: async workspace => {
       assert.equal(workspace, path)
       return ++reads === 4 ? { ...binding, host: 'changed' } : binding
