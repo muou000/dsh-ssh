@@ -158,7 +158,10 @@ export async function apply(ctx) {
   ctx.tools.include(agentTools)
   const refreshAgentTools = registerSsh(ctx, { registry: agentTools })
   await Promise.all(ctx.agents.list().map(agent => refreshAgentTools(agent).catch(() => {})))
-  ctx.on('agent/created', ({ agent, signal }) => refreshAgentTools(agent, signal))
+  ctx.on('agent/created', async ({ agent, signal }) => {
+    // Cordis stops serial dispatch if a listener returns the tool names.
+    await refreshAgentTools(agent, signal)
+  })
   ctx.inject(['connection', 'workspaceRegistry'], inner => registerWorkspaceUi(inner, {
     onBindingChanged: async workspace => {
       await Promise.allSettled(inner.agents.list()

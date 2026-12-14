@@ -1,7 +1,39 @@
 import assert from 'node:assert/strict'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import test from 'node:test'
-import { registerSsh } from '../index.js'
+import { apply, registerSsh } from '../index.js'
+import { fixture } from '../support/host.js'
+
+test('agent/created finishes SSH registration without bailing out of serial dispatch', async t => {
+  const { root, project } = await fixture(t)
+  const { path: cwd } = await project('unbound')
+  // Exercise the actual Host entry point without requiring an installed DSH in CI.
+  const tools = resolve(root, 'node_modules/@deepseek-ai/dsh-tools')
+  await mkdir(tools, { recursive: true })
+  await writeFile(resolve(root, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh' }))
+  await writeFile(resolve(tools, 'pipeline.js'), 'exports.AgentToolRegistry = class extends Map { register() {} }')
+  const previous = process.env.DSH_INSTALL_DIR
+  process.env.DSH_INSTALL_DIR = root
+  t.after(() => {
+    if (previous === undefined) delete process.env.DSH_INSTALL_DIR
+    else process.env.DSH_INSTALL_DIR = previous
+  })
+
+  let registry, created
+  await apply({
+    agents: { list: () => [] },
+    tools: { include(value) { registry = value } },
+    on(event, listener) { if (event === 'agent/created') created = listener },
+    inject() {},
+    systemPrompt: { getSectionOrder() {}, section() {} },
+  })
+  const agent = { session: { header: { cwd } } }
+  const result = await created({ agent })
+  assert.deepEqual(registry.get(agent), ['ssh_binding'])
+  assert.equal(result, undefined)
+  await assert.rejects(created({ agent, signal: AbortSignal.abort() }), { name: 'AbortError' })
+})
 
 test('Agent tools follow the workspace binding and current mode', async () => {
   const definitions = new Map()
