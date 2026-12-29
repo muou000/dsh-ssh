@@ -26,8 +26,11 @@ function setup(services = {}) {
     sessions: {},
     remoteAccess: {},
     sidebarRightTabs,
-    ...services,
     inject(keys, install) {
+      if (keys.includes('workspaceChooser')) {
+        if (ctx.workspaceChooser) install(ctx)
+        return
+      }
       setupSidebar = () => {
         if (!keys.every(key => ctx[key] !== undefined)) return
         setupSidebar = undefined
@@ -50,6 +53,7 @@ function setup(services = {}) {
     },
     locale: { register: () => () => {}, bind: () => key => key },
     workspaceChooser: { register: provider => register(providers, provider.id, provider) },
+    ...services,
     slots: {
       inject(name, install) {
         if (name === failSlot) throw new Error(`Failed to install ${name}`)
@@ -89,6 +93,16 @@ test('SSH sidebar registers one type, body and guide across unload and reload', 
     assert.equal(runtime.slots.size, 0)
     assert.equal(runtime.providers.size, 0)
   }
+})
+
+test('sidebar management works without the optional workspace chooser', t => {
+  const runtime = setup({ workspaceChooser: undefined })
+  t.after(runtime.stop)
+  runtime.start()
+  assert.equal(runtime.providers.size, 0)
+  const page = runtime.slots.get(body).component({ useTabInfo: () => ({ tab: { navigation: { params: { manage: 'yes' } } } }) })
+  assert.equal(page.props.dedicated, true)
+  assert.equal(typeof page.props.openWorkspace, 'function')
 })
 
 test('SSH chooser registers before the sidebar is available and survives its arrival', t => {

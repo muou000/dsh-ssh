@@ -773,7 +773,7 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
       const cwd = ctx.sessions.list.getSnapshot().items.find(row => row.sessionId === sessionId)?.cwd
       const workspaces = ctx.workspaces.list.getSnapshot().items
       const workspace = workspaces.find(row => row.sessionIds?.includes(sessionId))
-        ?? (typeof cwd === 'string' ? workspaces.find(row => row.path === cwd) : undefined)
+        ?? (typeof cwd === 'string' ? workspaces.find(row => !row.sessionIds && row.path === cwd) : undefined)
       if (!force && target === workspace?.workspaceId && (pending || value?.binding)) return
       pending?.abort()
       if (target !== workspace?.workspaceId) publish(null)
@@ -784,7 +784,7 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
       try {
         const catalog = await request('workspaces', undefined, controller.signal)
         if (controller.signal.aborted) return
-        const row = catalog.workspaces?.find(item => item.id === workspace.workspaceId || item.directory === workspace.path)
+        const row = catalog.workspaces?.find(item => item.id === workspace.workspaceId)
         publish(row?.binding && !row.error ? { ...row, id: row.id || workspace.workspaceId } : null)
       } catch {
         if (!controller.signal.aborted) publish({ unavailable: true })
@@ -818,7 +818,15 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
     const { tab } = useTabInfo()
     const workspace = React.useSyncExternalStore(workspaceSource.subscribe, workspaceSource.getSnapshot, workspaceSource.getSnapshot)
     if (workspace?.unavailable) return button(`${t('terminalTitle')} · ${t('retry')}`, workspaceSource.retry, { title: t('terminalOffline') })
-    if (!workspace?.binding) return null
+    const manage = button(t('chooserTitle'), () => {
+      tab.actions.openTab('dsh-ssh-terminal', { replaceTab: true, params: { manage: 'yes' } })
+      tab.actions.close()
+    }, { className: 'dsr-terminal-guide' })
+    if (!workspace?.binding) return manage
+    return h(React.Fragment, null, manage, terminalButton(tab, workspace, t))
+  }
+
+  function terminalButton(tab, workspace, t) {
     return h('button', {
       type: 'button', className: 'dsr-terminal-guide', 'aria-label': t('terminalTitle'),
       onClick: () => { tab.actions.openTab('dsh-ssh-terminal', { replaceTab: true, params: { workspaceId: workspace.id } }); tab.actions.close() },
@@ -1005,7 +1013,7 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
       navigation)
   }
   return {
-    inject: ['locale', 'uiWorkspace', 'workspaces', 'workspaceChooser'],
+    inject: ['locale', 'uiWorkspace', 'workspaces'],
     createModel,
     createTerminalModel,
     apply(ctx) {
@@ -1013,14 +1021,16 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
       const t = ctx.locale.bind(namespace)
       const openWorkspace = (id, signal) => enter(ctx, id, signal)
 
-      ctx.effect(() => ctx.workspaceChooser.register({
-        id: 'ssh',
-        label: () => t('chooserTitle'),
-        description: () => t('chooserDescription'),
-        order: 30,
-        render: props => h(SshChooser, { ...props, t, openWorkspace }),
-        renderInline: props => h(SshChooser, { ...props, t, openWorkspace, inline: true }),
-      }), 'dsh-ssh: SSH chooser provider')
+      ctx.inject(['workspaceChooser'], chooser => {
+        chooser.effect(() => chooser.workspaceChooser.register({
+          id: 'ssh',
+          label: () => t('chooserTitle'),
+          description: () => t('chooserDescription'),
+          order: 30,
+          render: props => h(SshChooser, { ...props, t, openWorkspace }),
+          renderInline: props => h(SshChooser, { ...props, t, openWorkspace, inline: true }),
+        }), 'dsh-ssh: SSH chooser provider')
+      })
 
       // The chooser must remain available if the optional sidebar is absent or fails to start.
       ctx.inject(['slots', 'sessions', 'sidebarRightTabs'], function sshSidebar(sidebar) {
@@ -1037,7 +1047,12 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
           })
           yield sidebar.slots.inject('sidebar.right.pane.tab', () => sidebar.slots.register({
             name: 'sidebar.right.pane.tab', key: terminalPanel, locale: namespace,
-          }, TerminalPage))
+          }, function SshPage(props) {
+            const { tab } = props.useTabInfo()
+            return tab.navigation.params?.manage === 'yes'
+              ? h(SshChooser, { t: props.t, openWorkspace, dedicated: true })
+              : h(TerminalPage, props)
+          }))
           yield sidebar.slots.inject('sidebar.right.tab.guide.entry', () => sidebar.slots.register({
             name: 'sidebar.right.tab.guide.entry', key: terminalPanel, locale: namespace,
             inject: sessionId => ({ workspaceSource: createWorkspaceSource(sidebar, sessionId) }),

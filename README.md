@@ -4,8 +4,7 @@
 
 ## 安装
 
-1. 在 DSH **插件 → 添加插件** 中安装并启用 `@muou000/dsh-workspace-chooser`。已经启用选择器的用户可直接进行下一步。
-2. 在同一页面安装并启用 `@muou000/dsh-ssh`。打开 **添加工作区 → SSH 工作区**，选择要配置的工作方式。如果看不到 SSH 入口，请在插件页分别确认两个包的启用状态。[选择器安装说明](https://github.com/muou000/dsh-workspace-chooser#readme)
+在 DSH **插件 → 添加插件** 中安装并启用 `@muou000/dsh-ssh`。打开对话右侧栏的新标签页，选择 **SSH 工作区** 即可绑定、创建或管理工作区。已启用兼容版 `@muou000/dsh-workspace-chooser` 时，也可从 **添加工作区 → SSH 工作区** 进入。
 
 运行 DSH 的主机需要能调用 OpenSSH 客户端，发布构建产物时还需要 `tar`。远程巡检和部署工具面向 Linux，服务器的非交互 SSH 会话需能找到 Python 3.8+ 的 `python3`。服务日志和重启功能使用 SSH 账户的 systemd 用户服务。升级插件后，如 DSH 提示需要重启，请完全退出并重新打开应用。
 
@@ -42,7 +41,7 @@
 
 ## 开发与发布
 
-兼容 DSH `>=0.3.0-rc.1 <0.4.0`。使用 Node.js 22+ 在仓库根目录运行：
+兼容 DSH `>=0.3.0-rc.1 <0.4.0 || >=0.4.0-rc.1 <0.5.0`。使用 Node.js 22+ 在仓库根目录运行：
 
 ```sh
 npm run build:client  # 修改客户端源码后执行
