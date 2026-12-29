@@ -37,6 +37,20 @@ class ExecTest(unittest.TestCase):
             self.assertIsNone(r['exitCode'])
 
 class BrowseTest(unittest.TestCase):
+    def test_multibyte_prefix_and_split_sequence(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'sample'
+            split = worker['TEXT_LIMIT'] * 9 // 16
+            for token in ('界'.encode(), '🌍'.encode(), b'\xe4\xb8!'):
+                for cut in range(1, len(token)):
+                    prefix = '中'.encode().ljust(split - cut, b'a')
+                    data = (prefix + token).ljust(worker['TEXT_LIMIT'] - cut, b'b') + token + b'end'
+                    path.write_bytes(data)
+                    page = worker['browse'](root, 'sample', 'read', 1)
+                    tail = worker['browse'](root, 'sample', 'read', 1, page['nextOffset'])
+                    self.assertEqual(page['text'] + tail['text'], data.decode('utf-8', 'replace'))
+                    self.assertFalse(tail['truncated'])
+
     def test_utf8_split_at_midpoint_and_page_boundary(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / 'sample'
