@@ -37,6 +37,20 @@ class ExecTest(unittest.TestCase):
             self.assertIsNone(r['exitCode'])
 
 class BrowseTest(unittest.TestCase):
+    def test_size_hint_does_not_hide_data_or_exceed_page_limit(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'sample'
+            limit = worker['TEXT_LIMIT']
+            for size in (0, 5, limit + 10):
+                path.write_bytes(b'x' * size)
+                with patch('os.fstat') as fstat:
+                    fstat.return_value.st_mode = path.stat().st_mode
+                    fstat.return_value.st_size = 0
+                    page = worker['browse'](root, 'sample', 'read', 1)
+                self.assertEqual(page['text'], 'x' * min(size, limit))
+                self.assertEqual(page.get('nextOffset'), limit if size > limit else None)
+            self.assertEqual(worker['browse'](root, 'sample', 'read', 1, limit)['text'], 'x' * 10)
+
     def test_lookahead_is_not_part_of_the_page(self):
         with tempfile.TemporaryDirectory() as root:
             limit = worker['TEXT_LIMIT']

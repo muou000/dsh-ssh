@@ -73,7 +73,8 @@ def browse(root, path, action, lines, offset=0):
                 os.close(fd)
                 fd = child
             pinned = '/proc/self/fd/%d' % fd
-            mode = os.fstat(fd).st_mode
+            info = os.fstat(fd)
+            mode = info.st_mode
             if action == 'list':
                 require(stat.S_ISDIR(mode), 'expected a directory')
                 entries = []
@@ -89,9 +90,14 @@ def browse(root, path, action, lines, offset=0):
             require(stat.S_ISREG(mode), 'expected a regular file')
             with open(pinned, 'rb') as stream:
                 if offset:
-                    require(offset <= os.fstat(fd).st_size, 'offset past end of file')
+                    require(offset <= info.st_size, 'offset past end of file')
                     stream.seek(offset)
-                raw = stream.read(TEXT_LIMIT + 1)
+                # Size is a hint: a growing file or procfs can return more data.
+                first = min(max(0, info.st_size - offset), TEXT_LIMIT) + 1
+                del info
+                raw = stream.read(first)
+                if len(raw) == first and first <= TEXT_LIMIT:
+                    raw += stream.read(TEXT_LIMIT + 1 - first)
             limit = min(len(raw), TEXT_LIMIT)
             require(raw.find(b'\x00', 0, limit) < 0, 'binary file')
             if limit < 4096:
