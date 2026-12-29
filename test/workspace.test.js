@@ -7,6 +7,19 @@ import { fixture } from '../support/host.js'
 
 const binding = { mode: 'remote', host: 'site', remoteRoot: '/app' }
 
+test('environment workspaces resolve their main directory for listing and binding', async t => {
+  const { ctx, project, call } = await fixture(t)
+  const row = await project('app')
+  const directory = row.path
+  delete row.path
+  row.defaultEnvironmentId = 'env'
+  ctx.workspaceRegistry.environments = { mainDirectory(id) { assert.equal(id, 'env'); return directory } }
+  registerWorkspaceUi(ctx)
+  assert.equal((await call('manage/bind', { id: row.id, expected: null, binding })).status, 200)
+  assert.deepEqual((await call('manage/workspaces')).data.workspaces[0].binding, binding)
+  assert.equal((await call('manage/unbind', { id: row.id, expected: binding })).status, 200)
+})
+
 test('both route families reject malformed or oversized bodies before dispatch', async t => {
   const { ctx, call } = await fixture(t)
   registerWorkspaceUi(ctx)
