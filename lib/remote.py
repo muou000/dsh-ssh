@@ -54,7 +54,8 @@ def directory(path, create=False):
         os.close(fd)
 
 
-def browse(root, path, action, lines, offset=0):
+def _load_page(root, path, action, lines, offset):
+    """Return a directory listing or bounded file bytes, including lookahead."""
     require(type(offset) is int and 0 <= offset <= 2**53 - 1, 'invalid offset')
     require(isinstance(path, str) and len(os.fsencode(path)) <= 4096 and '..' not in path.split('/'), 'invalid path')
     candidate = os.path.normpath(os.path.join(root, path))
@@ -99,10 +100,15 @@ def browse(root, path, action, lines, offset=0):
                 raw = stream.read(first)
                 if len(raw) == first and first <= TEXT_LIMIT:
                     raw += stream.read(TEXT_LIMIT + 1 - first)
+                return raw
         finally:
             os.close(fd)
 
-    # Decode only after releasing the pinned file and root directory.
+
+def browse(root, path, action, lines, offset=0):
+    raw = _load_page(root, path, action, lines, offset)
+    if action == 'list':
+        return raw
     limit = min(len(raw), TEXT_LIMIT)
     require(raw.find(b'\x00', 0, limit) < 0, 'binary file')
     end = 0
