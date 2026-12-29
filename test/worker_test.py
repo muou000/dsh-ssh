@@ -37,6 +37,19 @@ class ExecTest(unittest.TestCase):
             self.assertIsNone(r['exitCode'])
 
 class BrowseTest(unittest.TestCase):
+    def test_lookahead_is_not_part_of_the_page(self):
+        with tempfile.TemporaryDirectory() as root:
+            limit = worker['TEXT_LIMIT']
+            path = Path(root) / 'sample'
+            for extra in (b'\x00', b'\n'):
+                path.write_bytes(b'x' * limit + extra)
+                page = worker['browse'](root, 'sample', 'read', 1)
+                self.assertEqual(page['nextOffset'], limit)
+                self.assertEqual(page['text'], 'x' * limit)
+            path.write_bytes(b'x' * (limit - 1) + b'\x00')
+            with self.assertRaisesRegex(ValueError, 'binary file'):
+                worker['browse'](root, 'sample', 'read', 1)
+
     def test_read_pages_across_buffer_thresholds(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / 'sample'

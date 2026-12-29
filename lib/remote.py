@@ -92,21 +92,21 @@ def browse(root, path, action, lines, offset=0):
                     require(offset <= os.fstat(fd).st_size, 'offset past end of file')
                     stream.seek(offset)
                 raw = stream.read(TEXT_LIMIT + 1)
-            data = raw[:TEXT_LIMIT]
-            require(b'\x00' not in data, 'binary file')
-            if len(data) < 4096:
-                chunks = data.split(b'\n', lines)
+            limit = min(len(raw), TEXT_LIMIT)
+            require(raw.find(b'\x00', 0, limit) < 0, 'binary file')
+            if limit < 4096:
+                chunks = raw.split(b'\n', lines)
                 overflow = len(chunks) > lines
                 text = b'\n'.join(chunks[:lines]) + (b'\n' if overflow else b'')
             else:
                 end = 0
                 for _ in range(lines):
-                    newline = data.find(b'\n', end)
+                    newline = raw.find(b'\n', end, limit)
                     if newline < 0:
-                        end = len(data)
+                        end = limit
                         break
                     end = newline + 1
-                text = memoryview(data)[:end]
+                text = memoryview(raw)[:end]
             # Do not consume a partial UTF-8 character at the byte limit.
             decoded, consumed = codecs.utf_8_decode(text, 'replace', len(raw) <= TEXT_LIMIT)
             result = dict(path=path, text=decoded, truncated=consumed < len(raw))
