@@ -35,6 +35,17 @@ test('invalid offsets and log offsets are rejected before transport', async () =
   await assert.rejects(client.operateRemote(binding, { action: 'logs', offset: 1 }), /Unexpected/)
 })
 
+test('ssh_exec rejects invalid frames and cannot be invoked through ssh_ops', async () => {
+  const client = createRemoteClient(() => assert.fail('unexpected transport'))
+  const b = { mode: 'remote', host: 'site', remoteRoot: '/' }
+  await assert.rejects(client.execRemote(b, { command: 'pwd' }), /disabled/)
+  b.allowExec = true
+  await assert.rejects(client.operateRemote(b, { action: 'exec' }), /Unknown/)
+  await assert.rejects(client.execRemote(b, { command: ' ' }), /Invalid command/)
+  await assert.rejects(client.execRemote(b, { command: 'pwd', timeoutSeconds: 21 }), /timeoutSeconds/)
+  await assert.rejects(client.execRemote(b, { command: 'cat', stdin: '界'.repeat(12000) }), /32 KiB/)
+})
+
 const linux = { skip: process.platform !== 'linux', timeout: 15000 }
 
 test('Linux worker receives a real archive, switches current, and reads the new release', linux, async t => {
@@ -49,6 +60,12 @@ test('Linux worker receives a real archive, switches current, and reads the new 
     return spawn('python3', ['-I', '-B', '-c', match[1]], { ...options, timeout: 5000 })
   })
   assert.equal((await client.inspectRemote(binding)).exists, false)
+  const result = await client.execRemote({ ...binding, remoteRoot: path, allowExec: true }, {
+    command: 'cat; printf warning >&2; exit 9', stdin: '你好',
+  })
+  assert.equal(result.stdout, '你好')
+  assert.equal(result.stderr, 'warning')
+  assert.equal(result.exitCode, 9)
   let previous = null
   for (const text of ['first', 'second']) {
     await writeFile(join(path, 'dist', 'index.txt'), text)

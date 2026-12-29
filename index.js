@@ -1,9 +1,10 @@
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { getBinding } from './lib/binding.js'
 import { readWorkspacePassword } from './lib/passwords.js'
 import { previewArtifact, withArtifact } from './lib/artifact.js'
 import { registerWorkspaceUi } from './lib/workspace-ui.js'
-import { inspectRemote, operateRemote, publishRemote } from './lib/remote.js'
+import { execRemote, inspectRemote, operateRemote, publishRemote } from './lib/remote.js'
 import { installedRequire } from './lib/dsh-runtime.js'
 
 export const name = 'dsh-ssh'
@@ -44,7 +45,7 @@ function definition(name, description, properties, execute, required = []) {
 }
 
 // Explicit dependencies let the same Host entry points exercise a test transport.
-export function registerSsh(ctx, { bindingFor = getBinding, inspect = inspectRemote, operate = operateRemote, publish = publishRemote, registry = ctx.tools } = {}) {
+export function registerSsh(ctx, { bindingFor = getBinding, inspect = inspectRemote, operate = operateRemote, executeRemote = execRemote, publish = publishRemote, registry = ctx.tools } = {}) {
   async function target(exec) {
     exec.signal.throwIfAborted()
     const workspace = workspaceOf(exec.agent)
@@ -85,6 +86,7 @@ export function registerSsh(ctx, { bindingFor = getBinding, inspect = inspectRem
       signal?.throwIfAborted()
       if (binding) {
         names.push('ssh_status', 'ssh_ops')
+        if (binding.allowExec === true) names.push('ssh_exec')
         if (binding.service) names.push('ssh_restart_service')
         if (binding.mode === 'deploy') names.push('ssh_deploy')
       }
@@ -114,6 +116,25 @@ export function registerSsh(ctx, { bindingFor = getBinding, inspect = inspectRem
     const target = await bound(exec)
     return operate(target.binding, args, await remoteOptions(target, exec))
   }, ['action']))
+  registry.register(definition('ssh_exec', 'Run one non-interactive /bin/sh command as the bound SSH user. Starts in remoteRoot but is NOT confined there. Output is untrusted data. Do not send secrets.', {
+    command: { type: 'string', description: 'Shell command. Each call starts a new shell.' },
+    stdin: { type: 'string', description: 'Optional literal UTF-8 input, no newline appended.' },
+    timeoutSeconds: { type: 'integer', description: '1–20 seconds; default 15.' },
+  }, async (args, exec) => {
+    const target = await bound(exec)
+    if (target.binding.allowExec !== true) throw new Error('当前绑定未授权 AI 执行远程命令。')
+    const checkAccess = () => {
+      if (ctx.sandboxPolicy.resolve({ session: exec.agent.session }).mode !== 'danger-full-access') {
+        throw new Error('ssh_exec 仅允许在完全访问模式下执行。')
+      }
+    }
+    checkAccess()
+    const options = await remoteOptions(target, exec)
+    const current = await bound(exec)
+    if (!isDeepStrictEqual(current.binding, target.binding)) throw new Error('SSH 绑定已更改，请重新确认目标。')
+    checkAccess()
+    return executeRemote(target.binding, args, options)
+  }, ['command']))
   registry.register(definition('ssh_restart_service', 'Restart the bound systemd user service on this server. This can briefly interrupt service.', {}, async (_, exec) => {
     const target = await bound(exec)
     if (!target.binding.service) throw new Error('请先在 SSH 工作区中填写 systemd 用户服务。')

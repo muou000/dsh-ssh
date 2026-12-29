@@ -8,6 +8,34 @@ from unittest.mock import patch
 worker = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'lib' / 'remote.py'))
 
 
+class ExecTest(unittest.TestCase):
+    def execute(self, root, command, stdin="", seconds=5):
+        return worker['handle'](dict(binding=dict(mode='remote', remoteRoot=root), action='exec',
+                                     command=command, stdin=stdin, timeoutSeconds=seconds))
+
+    def test_command_and_literal_input(self):
+        with tempfile.TemporaryDirectory() as root:
+            data = '你好\n$HOME; $(pwd)'
+            r = self.execute(root, 'cat > result; cat result; printf error >&2; exit 7', data)
+            self.assertEqual((Path(root) / 'result').read_text(encoding='utf-8'), data)
+            self.assertEqual((r['stdout'], r['stderr'], r['exitCode']), (data, 'error', 7))
+            self.assertFalse(r['timedOut'])
+
+    def test_drains_both_pipes(self):
+        with tempfile.TemporaryDirectory() as root:
+            r = self.execute(root, 'yes x | head -c 100000; yes y | head -c 100000 >&2')
+            for name in ['stdout', 'stderr']:
+                self.assertEqual(len(r[name]), worker['TEXT_LIMIT'])
+                self.assertTrue(r[name + 'Truncated'])
+            self.assertEqual(r['exitCode'], 0)
+
+    def test_timeout(self):
+        with tempfile.TemporaryDirectory() as root:
+            r = self.execute(root, 'printf started; sleep 10', seconds=1)
+            self.assertEqual(r['stdout'], 'started')
+            self.assertTrue(r['timedOut'])
+            self.assertIsNone(r['exitCode'])
+
 class BrowseTest(unittest.TestCase):
     def test_directory_pages(self):
         with tempfile.TemporaryDirectory() as root:

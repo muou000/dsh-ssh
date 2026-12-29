@@ -35,6 +35,36 @@ test('agent/created finishes SSH registration without bailing out of serial disp
   await assert.rejects(created({ agent, signal: AbortSignal.abort() }), { name: 'AbortError' })
 })
 
+test('ssh_exec requires explicit binding consent and full access at dispatch', async () => {
+  const tools = new Map()
+  const agent = { session: { header: { cwd: resolve('app') } } }
+  const exec = { agent, signal: new AbortController().signal }
+  let mode = 'workspace-write'
+  let binding = { host: 'server', remoteRoot: '/app', mode: 'remote' }
+  let calls = 0
+  const refresh = registerSsh({
+    tools: { register(t) { tools.set(t.name, t) }, set() {} },
+    sandboxPolicy: { resolve: () => ({ mode }) },
+  }, {
+    bindingFor: async () => binding,
+    executeRemote: async (target, args) => { calls++; assert.equal(target, binding); return args },
+  })
+  const command = { command: 'cat', stdin: '你好' }
+  const run = () => tools.get('ssh_exec').execute(command, exec)
+  assert.ok(!(await refresh(agent)).includes('ssh_exec'))
+  await assert.rejects(run(), /未授权/)
+  binding = { ...binding, allowExec: true }
+  assert.ok((await refresh(agent)).includes('ssh_exec'))
+  await assert.rejects(run(), /完全访问/)
+  mode = 'read-only'
+  await assert.rejects(run(), /完全访问/)
+  mode = 'danger-full-access'
+  assert.deepEqual(await run(), command)
+  binding = { ...binding, allowExec: false }
+  await assert.rejects(run(), /未授权/)
+  assert.equal(calls, 1)
+})
+
 test('Agent tools follow the workspace binding and current mode', async () => {
   const definitions = new Map()
   const visible = new WeakMap()

@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import selectors
 import shutil
 import signal
 import socket
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import uuid
 
 DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -280,6 +282,52 @@ def publish(binding, request):
                 os.close(releases_fd)
 
 
+def execute_command(root, request):
+    seconds = request.get('timeoutSeconds', 15)
+    require(type(seconds) is int and 1 <= seconds <= 20, 'invalid timeout')
+    command = request['command']
+    require(isinstance(command, str) and command.strip() and '\x00' not in command, 'invalid command')
+    outputs = {'stdout': bytearray(), 'stderr': bytearray()}
+    result = dict(timedOut=False, exitCode=None)
+    with directory(root) as fd, tempfile.TemporaryFile() as source, selectors.DefaultSelector() as poll:
+        source.write(request.get('stdin', '').encode('utf-8'))
+        source.seek(0)
+        proc = subprocess.Popen(['/bin/sh', '-c', command], cwd='/proc/self/fd/%d' % fd,
+                                stdin=source, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                start_new_session=True)
+        try:
+            deadline = time.monotonic() + seconds
+            for name in outputs:
+                poll.register(getattr(proc, name), selectors.EVENT_READ, name)
+            while poll.get_map():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired('ssh_exec', seconds)
+                for key, _ in poll.select(remaining):
+                    chunk = os.read(key.fd, 16384)
+                    if not chunk:
+                        poll.unregister(key.fd)
+                        continue
+                    # Keep draining both pipes after the output cap to avoid deadlock.
+                    buf = outputs[key.data]
+                    buf.extend(chunk[:TEXT_LIMIT + 1 - len(buf)])
+            result['exitCode'] = proc.wait(timeout=max(0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            result['timedOut'] = True
+        finally:
+            if proc.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+            proc.stdout.close()
+            proc.stderr.close()
+    for name, buf in outputs.items():
+        truncated = len(buf) > TEXT_LIMIT
+        result[name + 'Truncated'] = truncated
+        result[name] = codecs.utf_8_decode(buf[:TEXT_LIMIT], 'replace', not truncated)[0]
+    return result
+
+
 def handle(request):
     binding = request['binding']
     root, action = binding['remoteRoot'], request['action']
@@ -289,6 +337,8 @@ def handle(request):
         require(re.fullmatch(r'[A-Za-z0-9_:.@\\-]+\.service', unit) and not unit.startswith('-'), 'invalid service')
     lines = request.get('lines', 50)
     require(type(lines) is int and 1 <= lines <= 200, 'lines must be 1..200')
+    if action == 'exec':
+        return execute_command(root, request)
     if action == 'inspect':
         return inspect(binding)
     if action == 'publish':

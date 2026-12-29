@@ -7,6 +7,19 @@ import { fixture } from '../support/host.js'
 
 const binding = { mode: 'remote', host: 'site', remoteRoot: '/app' }
 
+test('execution permission round trips only as an explicit boolean and can be revoked', async t => {
+  const { ctx, project, call } = await fixture(t)
+  const { id, path } = await project('exec')
+  registerWorkspaceUi(ctx)
+  const save = (expected, allowExec) => call('manage/bind', { id, expected, binding: { ...binding, allowExec } })
+  assert.equal((await save(null, 'true')).status, 400)
+  assert.equal((await save(null, true)).status, 200)
+  const current = await getBinding(path)
+  assert.equal(current.allowExec, true)
+  assert.equal((await save(current, false)).status, 200)
+  assert.deepEqual(await getBinding(path), binding)
+})
+
 test('environment workspaces resolve their main directory for listing and binding', async t => {
   const { ctx, project, call } = await fixture(t)
   const row = await project('app')

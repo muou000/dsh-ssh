@@ -36,6 +36,7 @@ window.__ModuleLoader__.load({
     passwordRequired: '请输入 SSH 登录密码。', passwordUserRequired: '密码登录需要 SSH 用户名。',
     securePassword: '请通过 HTTPS 或在 DSH 主机使用 localhost 打开页面，再提交 SSH 密码。',
     root: '远程目录', deployRootHint: '首次发布需要一个专用空目录，或可由 SSH 用户创建的路径。',
+    execLabel: '允许 AI 执行远程命令（完全访问模式）', execHint: '以 SSH 账户权限运行，可修改文件，访问范围不限于下方目录。此绑定的所有会话共享授权。',
     remoteRootHint: '用绝对路径限定 Agent 可以浏览的范围。', rootAll: '选择 / 将允许 Agent 浏览该账户可读取的整个服务器文件系统。', source: '本地产物目录',
     sourceHint: '相对于本地工作区的构建目录，例如 dist。', service: 'systemd 用户服务（可选）',
     serviceHint: '指定后可读取该服务的日志和重启服务。', save: '保存绑定', create: '创建工作区', saving: '正在保存…',
@@ -81,6 +82,7 @@ window.__ModuleLoader__.load({
     passwordRequired: 'Enter the SSH login password.', passwordUserRequired: 'Enter the SSH username for password authentication.',
     securePassword: 'Open DSH over HTTPS or on localhost on the DSH host to submit an SSH password.',
     root: 'Remote directory', deployRootHint: 'First deployment needs a dedicated empty directory or a path the SSH user can create.',
+    execLabel: 'Allow AI commands in full-access sessions', execHint: 'Runs as the SSH user. Commands can change files outside this directory. All sessions sharing the binding inherit this permission.',
     remoteRootHint: 'An absolute path defining where the agent can browse.', rootAll: 'Choosing / lets the agent browse the entire server filesystem readable by this SSH account.', source: 'Build directory',
     sourceHint: 'A build directory relative to the local workspace, such as dist.', service: 'systemd user service (optional)',
     serviceHint: 'Specify a user service to enable logs and restart.', save: 'Save binding', create: 'Create workspace', saving: 'Saving…',
@@ -146,6 +148,7 @@ window.__ModuleLoader__.load({
   function draftFor(kind, row) {
     const b = row?.binding
     return {
+      allowExec: kind === 'edit' && b?.allowExec === true,
       kind, id: row?.id ?? '', original: b ?? null, mode: b?.mode ?? (kind === 'remote' ? 'remote' : 'deploy'),
       method: b && !b.connection ? 'alias' : 'direct', host: b?.host ?? '', root: b?.remoteRoot ?? '',
       user: b?.connection?.user ?? '', port: String(b?.connection?.port ?? ''), key: b?.connection?.identityFile ?? '',
@@ -167,6 +170,7 @@ window.__ModuleLoader__.load({
     if (!remoteRoot.startsWith('/') || remoteRoot.includes('\\') || remoteRoot.split('/').includes('..') ||
       (d.mode === 'deploy' && !remoteRoot.split('/').some(p => p && p !== '.'))) throw problem('invalidRoot')
     const binding = { mode: d.mode, host, remoteRoot }
+    if (d.allowExec === true) binding.allowExec = true
     if (d.mode === 'deploy') {
       const source = d.source.trim()
       if (!source || /^[a-z]:|^[\\/]/i.test(source) || source.split(/[\\/]/).includes('..') || !source.split(/[\\/]/).some(p => p && p !== '.')) throw problem('invalidSource')
@@ -315,11 +319,11 @@ window.__ModuleLoader__.load({
       field(key, value) {
         if (key === 'password') return password(value)
         const draft = state.form
-        if (active || !draft || !['id', 'mode', 'method', 'auth', 'host', 'user', 'port', 'key', 'name', 'root', 'source', 'service'].includes(key)) return
+        if (active || !draft || !['id', 'mode', 'method', 'auth', 'host', 'user', 'port', 'key', 'name', 'root', 'source', 'service', 'allowExec'].includes(key)) return
         if (key === 'id' && draft.kind !== 'local') return
-        if (value !== draft[key] && ['id', 'method', 'auth', 'host', 'user', 'port', 'key', 'name'].includes(key)) {
-          clearPassword()
-          const next = { ...draft, [key]: value }
+        if (value !== draft[key] && ['id', 'method', 'auth', 'host', 'user', 'port', 'key', 'name', 'root', 'mode'].includes(key)) {
+          if (key !== 'root' && key !== 'mode') clearPassword()
+          const next = { ...draft, allowExec: false, [key]: value }
           if (['method', 'auth', 'host', 'user', 'port', 'key'].includes(key)) next.reuseFrom = ''
           set({ form: next, pending: null, tested: null, notice: null, result: null })
           return
@@ -338,12 +342,12 @@ window.__ModuleLoader__.load({
         if (!source?.binding || source.error) return
         const { method, host, root, user, port, key, auth, service } = draftFor('local', source)
         clearPassword()
-        set({ form: { ...draft, method, host, root, user, port, key, auth, service, reuseFrom: id }, pending: null, tested: null, notice: null, result: null })
+        set({ form: { ...draft, allowExec: false, method, host, root, user, port, key, auth, service, reuseFrom: id }, pending: null, tested: null, notice: null, result: null })
       },
       choose(id) {
         if (active || state.form?.kind !== 'local') return
         clearPassword()
-        set({ form: { ...state.form, id: '' }, pending: null, result: null, tested: null })
+        set({ form: { ...state.form, allowExec: false, id: '' }, pending: null, result: null, tested: null })
         return run('refresh', async (send, update) => {
           const rows = await rowsFrom(send)
           update({ rows, loaded: true })
@@ -544,6 +548,9 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
           disabled: busy, autoComplete: 'off', spellCheck: false, onChange: e => model.password(e.target.value),
         }), keepingPassword ? 'keepPassword' : 'passwordHint', true)),
       group('directorySetup',
+        h('label', { className: 'dsr-wide' },
+          h('input', { type: 'checkbox', checked: d.allowExec, disabled: busy, onChange: e => model.field('allowExec', e.target.checked) }),
+          ' ', t('execLabel'), h('p', { className: 'dsr-hint' }, t('execHint'))),
         field('root', 'root', { wide: true, required: true, hint: d.mode === 'deploy' ? 'deployRootHint' : wholeFilesystem ? 'rootAll' : 'remoteRootHint', placeholder: d.mode === 'deploy' ? '/srv/site-deploy' : '/srv/site' }),
         d.mode === 'deploy' && field('source', 'source', { hint: 'sourceHint', placeholder: 'dist', required: true }),
         field('service', 'service', { hint: 'serviceHint', placeholder: 'site.service', wide: d.mode !== 'deploy' })),
