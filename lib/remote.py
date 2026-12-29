@@ -121,10 +121,12 @@ def browse(root, path, action, lines, offset=0):
     text = memoryview(raw)[:end]
     final = len(raw) <= TEXT_LIMIT
     if end >= 8192 and not raw.isascii():
-        # Keep an ASCII prefix compact. For multibyte starts leave a smaller
-        # tail, since the decoded prefix stays alive during the second pass.
-        split = end // 2 if raw[:1024].isascii() else end * 9 // 16
-        decoded, consumed = codecs.utf_8_decode(text[:split], 'replace', False)
+        # Resume at the last complete character across the two internal cuts.
+        decoded, consumed = codecs.utf_8_decode(text[:end // 3], 'replace', False)
+        middle, used = codecs.utf_8_decode(text[consumed:end * 2 // 3], 'replace', False)
+        decoded += middle
+        consumed += used
+        del middle
         tail, used = codecs.utf_8_decode(text[consumed:], 'replace', final)
         decoded += tail
         consumed += used
