@@ -9,6 +9,17 @@ worker = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'lib' / 'remot
 
 
 class BrowseTest(unittest.TestCase):
+    def test_directory_pages(self):
+        with tempfile.TemporaryDirectory() as root:
+            for name in 'abcde':
+                (Path(root) / name).touch()
+            names = []
+            for offset in (0, 2, 4):
+                page = worker['browse'](root, '.', 'list', 2, offset)
+                names.extend(item['name'] for item in page['entries'])
+                self.assertEqual(page.get('nextOffset'), offset + 2 if offset < 4 else None)
+            self.assertEqual(sorted(names), list('abcde'))
+
     def test_utf8_and_line_pages(self):
         with tempfile.TemporaryDirectory() as root:
             text = '界' * 12000 + '\nsecond\nlast'

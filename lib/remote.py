@@ -76,9 +76,11 @@ def browse(root, path, action, lines, offset=0):
                 require(stat.S_ISDIR(mode), 'expected a directory')
                 entries = []
                 with os.scandir(pinned) as scan:
-                    for entry in scan:
+                    for index, entry in enumerate(scan):
+                        if index < offset:
+                            continue
                         if len(entries) == lines:
-                            return dict(path=path, entries=entries, truncated=True)
+                            return dict(path=path, entries=entries, truncated=True, nextOffset=index)
                         kind = 'link' if entry.is_symlink() else 'directory' if entry.is_dir(follow_symlinks=False) else 'file' if entry.is_file(follow_symlinks=False) else 'other'
                         entries.append(dict(name=entry.name, type=kind))
                 return dict(path=path, entries=entries, truncated=False)
