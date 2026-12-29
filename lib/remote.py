@@ -88,7 +88,8 @@ def browse(root, path, action, lines, offset=0):
                         entries.append(dict(name=entry.name, type=kind))
                 return dict(path=path, entries=entries, truncated=False)
             require(stat.S_ISREG(mode), 'expected a regular file')
-            with open(pinned, 'rb') as stream:
+            # Only one bounded page is needed; keep short-read handling without a full read-ahead buffer.
+            with open(pinned, 'rb', buffering=512) as stream:
                 if offset:
                     require(offset <= info.st_size, 'offset past end of file')
                     stream.seek(offset)
