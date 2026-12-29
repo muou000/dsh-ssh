@@ -37,6 +37,20 @@ class ExecTest(unittest.TestCase):
             self.assertIsNone(r['exitCode'])
 
 class BrowseTest(unittest.TestCase):
+    def test_utf8_split_at_midpoint_and_page_boundary(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'sample'
+            half = worker['TEXT_LIMIT'] // 2
+            for token in ('界'.encode(), '🌍'.encode(), b'\xe4\xb8!'):
+                for cut in range(1, len(token)):
+                    block = b'a' * (half - cut) + token + b'b' * (half - len(token))
+                    data = block + token + b'end'
+                    path.write_bytes(data)
+                    first = worker['browse'](root, 'sample', 'read', 1)
+                    second = worker['browse'](root, 'sample', 'read', 1, first['nextOffset'])
+                    self.assertEqual(first['text'] + second['text'], data.decode('utf-8', 'replace'))
+                    self.assertFalse(second['truncated'])
+
     def test_size_hint_does_not_hide_data_or_exceed_page_limit(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / 'sample'

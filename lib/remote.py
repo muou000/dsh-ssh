@@ -119,8 +119,16 @@ def browse(root, path, action, lines, offset=0):
             break
         end = newline + 1
     text = memoryview(raw)[:end]
-    # Do not consume a partial UTF-8 character at the byte limit.
-    decoded, consumed = codecs.utf_8_decode(text, 'replace', len(raw) <= TEXT_LIMIT)
+    final = len(raw) <= TEXT_LIMIT
+    if end >= 8192 and not raw.isascii():
+        # Limit decoder scratch space. Resume at the last complete character,
+        # not the midpoint, so a split sequence is decoded exactly once.
+        decoded, consumed = codecs.utf_8_decode(text[:end // 2], 'replace', False)
+        tail, used = codecs.utf_8_decode(text[consumed:], 'replace', final)
+        decoded += tail
+        consumed += used
+    else:
+        decoded, consumed = codecs.utf_8_decode(text, 'replace', final)
     result = dict(path=path, text=decoded, truncated=consumed < len(raw))
     if result['truncated']:
         result['nextOffset'] = offset + consumed
