@@ -99,24 +99,26 @@ def browse(root, path, action, lines, offset=0):
                 raw = stream.read(first)
                 if len(raw) == first and first <= TEXT_LIMIT:
                     raw += stream.read(TEXT_LIMIT + 1 - first)
-            limit = min(len(raw), TEXT_LIMIT)
-            require(raw.find(b'\x00', 0, limit) < 0, 'binary file')
-            end = 0
-            for _ in range(lines):
-                newline = raw.find(b'\n', end, limit)
-                if newline < 0:
-                    end = limit
-                    break
-                end = newline + 1
-            text = memoryview(raw)[:end]
-            # Do not consume a partial UTF-8 character at the byte limit.
-            decoded, consumed = codecs.utf_8_decode(text, 'replace', len(raw) <= TEXT_LIMIT)
-            result = dict(path=path, text=decoded, truncated=consumed < len(raw))
-            if result['truncated']:
-                result['nextOffset'] = offset + consumed
-            return result
         finally:
             os.close(fd)
+
+    # Decode only after releasing the pinned file and root directory.
+    limit = min(len(raw), TEXT_LIMIT)
+    require(raw.find(b'\x00', 0, limit) < 0, 'binary file')
+    end = 0
+    for _ in range(lines):
+        newline = raw.find(b'\n', end, limit)
+        if newline < 0:
+            end = limit
+            break
+        end = newline + 1
+    text = memoryview(raw)[:end]
+    # Do not consume a partial UTF-8 character at the byte limit.
+    decoded, consumed = codecs.utf_8_decode(text, 'replace', len(raw) <= TEXT_LIMIT)
+    result = dict(path=path, text=decoded, truncated=consumed < len(raw))
+    if result['truncated']:
+        result['nextOffset'] = offset + consumed
+    return result
 
 
 def service_command(args):
