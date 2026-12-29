@@ -37,6 +37,20 @@ class ExecTest(unittest.TestCase):
             self.assertIsNone(r['exitCode'])
 
 class BrowseTest(unittest.TestCase):
+    def test_read_pages_across_buffer_thresholds(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'sample'
+            for size in (4095, 4096, 4097, 32767, 32768, 32769):
+                with self.subTest(size=size):
+                    data = b'a\r\nb\n' + b'x' * (size - 5)
+                    path.write_bytes(data)
+                    first = worker['browse'](root, 'sample', 'read', 2)
+                    self.assertEqual(first['text'], 'a\r\nb\n')
+                    self.assertEqual(first['nextOffset'], 5)
+                    last = worker['browse'](root, 'sample', 'read', 2, first['nextOffset'])
+                    self.assertEqual(last['text'].encode(), data[5:])
+                    self.assertFalse(last['truncated'])
+
     def test_directory_pages(self):
         with tempfile.TemporaryDirectory() as root:
             for name in 'abcde':
