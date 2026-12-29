@@ -20,6 +20,23 @@ test('execution permission round trips only as an explicit boolean and can be re
   assert.deepEqual(await getBinding(path), binding)
 })
 
+test('shared directories retain workspace identity across batches and refresh on the next list', async t => {
+  const { ctx, project, call } = await fixture(t)
+  const shared = await project('shared')
+  const other = await project('other')
+  const registry = ctx.workspaceRegistry
+  for (let i = 0; i < 9; i++) await registry.create(shared.path, `alias-${i}`)
+  await bindWorkspace(other.path, { ...binding, host: 'separate' })
+  registerWorkspaceUi(ctx)
+  for (const host of ['first', 'updated']) {
+    await bindWorkspace(shared.path, { ...binding, host }, { replace: true })
+    const { status, data } = await call('manage/workspaces')
+    assert.equal(status, 200)
+    assert.deepEqual(data.workspaces.map(row => [row.id, row.name, row.binding.host]),
+      registry.list().map(row => [row.id, row.title, row === other ? 'separate' : host]))
+  }
+})
+
 test('environment workspaces resolve their main directory for listing and binding', async t => {
   const { ctx, project, call } = await fixture(t)
   const row = await project('app')
