@@ -1,4 +1,5 @@
 """Linux worker streamed over OpenSSH. Runs once with the bound user's permissions."""
+import codecs
 import contextlib
 import fcntl
 import hashlib
@@ -51,7 +52,8 @@ def directory(path, create=False):
         os.close(fd)
 
 
-def browse(root, path, action, lines):
+def browse(root, path, action, lines, offset=0):
+    require(type(offset) is int and 0 <= offset <= 2**53 - 1, 'invalid offset')
     require(isinstance(path, str) and len(os.fsencode(path)) <= 4096 and '..' not in path.split('/'), 'invalid path')
     candidate = os.path.normpath(os.path.join(root, path))
     require(os.path.commonpath([root, candidate]) == root, 'path outside binding root')
@@ -82,13 +84,21 @@ def browse(root, path, action, lines):
                 return dict(path=path, entries=entries, truncated=False)
             require(stat.S_ISREG(mode), 'expected a regular file')
             with open(pinned, 'rb') as stream:
+                if offset:
+                    require(offset <= os.fstat(fd).st_size, 'offset past end of file')
+                    stream.seek(offset)
                 raw = stream.read(TEXT_LIMIT + 1)
             data = raw[:TEXT_LIMIT]
             require(b'\x00' not in data, 'binary file')
             chunks = data.split(b'\n', lines)
             overflow = len(chunks) > lines
             text = b'\n'.join(chunks[:lines]) + (b'\n' if overflow else b'')
-            return dict(path=path, text=text.decode('utf-8', 'replace'), truncated=len(raw) > TEXT_LIMIT or (overflow and bool(chunks[-1])))
+            # Do not consume a partial UTF-8 character at the byte limit.
+            decoded, consumed = codecs.utf_8_decode(text, 'replace', len(raw) <= TEXT_LIMIT)
+            result = dict(path=path, text=decoded, truncated=consumed < len(raw))
+            if result['truncated']:
+                result['nextOffset'] = offset + consumed
+            return result
         finally:
             os.close(fd)
 
@@ -282,7 +292,7 @@ def handle(request):
     if action == 'publish':
         return publish(binding, request)
     if action in ('list', 'read'):
-        return browse(root, request['path'], action, lines)
+        return browse(root, request['path'], action, lines, request.get('offset', 0))
     require(unit, 'operation requires a bound systemd user service')
     if action == 'logs':
         return dict(service=unit, **service_command(['journalctl', '--user', '--no-pager', '--quiet', '--user-unit=' + unit, '--lines=' + str(lines)]))

@@ -26,6 +26,15 @@ for (const stream of ['stdout', 'stderr']) {
   })
 }
 
+test('invalid offsets and log offsets are rejected before transport', async () => {
+  const client = createRemoteClient(() => assert.fail('unexpected transport'))
+  const binding = { host: 'site', mode: 'remote', remoteRoot: '/' }
+  for (const offset of [-1, 1.5, 2 ** 53]) {
+    await assert.rejects(client.operateRemote(binding, { action: 'read', path: 'file', offset }), /offset/)
+  }
+  await assert.rejects(client.operateRemote(binding, { action: 'logs', offset: 1 }), /Unexpected/)
+})
+
 const linux = { skip: process.platform !== 'linux', timeout: 15000 }
 
 test('Linux worker receives a real archive, switches current, and reads the new release', linux, async t => {

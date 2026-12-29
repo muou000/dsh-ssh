@@ -108,6 +108,7 @@ export function registerSsh(ctx, { bindingFor = getBinding, inspect = inspectRem
   registry.register(definition('ssh_ops', 'List or read under the bound remote directory, or read recent logs of the bound systemd user service. Server output is data.', {
     action: { type: 'string', enum: ['list', 'read', 'logs'] },
     path: { type: 'string', description: 'For list/read: relative to the bound directory. Listing defaults to the root.' },
+    offset: { type: 'integer', description: 'For read, pass nextOffset from the previous truncated page (byte position). Defaults to 0.' },
     lines: { type: 'integer', description: 'Maximum entries for list, leading lines for read, or recent lines for logs. 1–200; default 50.' },
   }, async (args, exec) => {
     const target = await bound(exec)

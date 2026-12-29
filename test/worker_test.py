@@ -1,10 +1,31 @@
 import io
 import runpy
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 worker = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'lib' / 'remote.py'))
+
+
+class BrowseTest(unittest.TestCase):
+    def test_utf8_and_line_pages(self):
+        with tempfile.TemporaryDirectory() as root:
+            text = '界' * 12000 + '\nsecond\nlast'
+            (Path(root) / 'data').write_text(text, encoding='utf-8')
+            def read(offset):
+                return worker['browse'](root, 'data', 'read', 1, offset)
+            page = read(0)
+            chunks = [page['text']]
+            while page['truncated']:
+                self.assertLess(len(chunks), 4)
+                page = read(page['nextOffset'])
+                chunks.append(page['text'])
+            self.assertEqual(''.join(chunks), text)
+            self.assertNotIn('nextOffset', page)
+            for value in [-1, True, 1.5, 2**53, 50000]:
+                with self.assertRaises(ValueError):
+                    read(value)
 
 
 class ServiceOutputTest(unittest.TestCase):
